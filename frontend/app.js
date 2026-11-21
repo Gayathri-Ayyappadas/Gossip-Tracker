@@ -13,7 +13,8 @@ chip=id=>`<span class=chip style="border-color:${col(byId[id]?.branch)}">${byId[
 SO={manual:0,minw:0,susp:0},optStr=()=>`manual:${SO.manual};minw:${SO.minw};susp:${SO.susp}`,
 chain=(p,w,ty)=>p.map((id,i)=>{const au=ty&&!ty[i];return chip(id)+(i<p.length-1?`<span class="arr${au?' auto':''}" title="${au?'auto edge (unconfirmed)':'manual edge'}">${w?(au?'┄':'─')+w[i]+(au?'┄':'─')+'→':'→'}</span>`:'')}).join(''),
 ds=t=>`<span class=ds>Data structures: ${t}</span>`,
-unc='<span class="tag unc">auto-path · unconfirmed</span>';
+unc='<span class="tag unc">auto-path · unconfirmed</span>',
+why=x=>{const L=x.path.slice(0,-1).map((id,i)=>x.why&&x.why[i]&&x.why[i].length?`<div class=why>${chip(id)} ┄ ${chip(x.path[i+1])} ${x.why[i].map(t=>`<span class=tag>${esc(t)}</span>`).join('')}</div>`:'').join('');return L?`<div class=info><b>What makes these edges auto (not confirmed):</b>${L}</div>`:''};
 
 /* ---------- zoomable / pannable SVG ---------- */
 function zoomSVG(box){box.innerHTML='';const svg=S('svg',{}),g=S('g',{},svg);box.append(svg);let k=1,x=0,y=0,d=null;
@@ -65,11 +66,12 @@ function pform(title){const el=E('div','card pf',`<h3>${title}</h3><label>Name *
  return{el,set,name:()=>q('n').value.trim(),id:()=>id,get:()=>[id,q('n').value.trim(),q('b').value,q('f').value,q('s').value,q('d').value,q('c').value.split(',').map(s=>s.trim()).filter(Boolean).slice(0,5).join(','),...[...el.querySelectorAll('.x')].map(x=>x.value.trim()),q('fl').value]}}
 function picker(label){const el=E('label','',label+'<input list=names placeholder="type a name">'),i=el.querySelector('input');
  return{el,set:id=>i.value=byId[id].name,id:()=>{const p=people.find(x=>x.name.toLowerCase()==i.value.trim().toLowerCase());if(!p)throw Error('Choose '+label.toLowerCase()+' from the list');return p.id}}}
+function optBar(cb,noSusp){const ob=E('div','card bar-row','<label>Min edge strength<input type=number min=0 max=100 style="width:90px"></label><label><input type=checkbox class=mo> Ignore auto edges</label>'+(noSusp?'':'<label><input type=checkbox class=su> Suspects only (🚩 + the two people)</label>')),mi=ob.querySelector('input'),mo=ob.querySelector('.mo'),su=ob.querySelector('.su');
+ mi.value=SO.minw||'';mo.checked=!!SO.manual;if(su)su.checked=!!SO.susp;
+ const ch=()=>{SO.minw=+mi.value||0;SO.manual=mo.checked?1:0;if(su)SO.susp=su.checked?1:0;cb()};mi.onchange=mo.onchange=ch;if(su)su.onchange=ch;return ob}
 function ask(m,title,labels,run,pre,oc){m.append(E('h2','',title));const bx=E('div','card bar-row'),ps=labels.map(l=>{const p=picker(l);bx.append(p.el);return p}),b=E('button','btn','Show'),out=E('div');bx.append(b);m.append(bx);
  const go2=async()=>{out.innerHTML='';try{await run(ps.map(p=>p.id()),out)}catch(e){toast(e.message,1)}};b.onclick=go2;
- if(oc){const ob=E('div','card bar-row','<label>Min edge strength<input type=number min=0 max=100 style="width:90px"></label><label><input type=checkbox class=mo> Ignore auto edges</label><label><input type=checkbox class=su> Suspects only (🚩 + the two people)</label>'),[mi]=ob.querySelectorAll('input'),mo=ob.querySelector('.mo'),su=ob.querySelector('.su');
-  mi.value=SO.minw||'';mo.checked=!!SO.manual;su.checked=!!SO.susp;
-  const ch=()=>{SO.minw=+mi.value||0;SO.manual=mo.checked?1:0;SO.susp=su.checked?1:0;if(out.innerHTML)go2()};mi.onchange=mo.onchange=su.onchange=ch;m.append(ob)}
+ if(oc)m.append(optBar(()=>{if(out.innerHTML)go2()}));
  m.append(out);if(pre!=null){ps[0].set(pre);go2()}return go2}
 
 /* ---------- pages ---------- */
@@ -80,7 +82,8 @@ pages.graph=async m=>{const g=await load();m.append(E('h2','',`Graph <small>${g.
   click:p=>{info.innerHTML=`<b>${esc(p.name)}</b> ${esc(p.branch)} ${esc(p.floor)} — `+[['connections','Connections'],['tree','Tree'],['top','Top 10'],['edit','Edit']].map(([k,l])=>`<button data-k=${k}>${l}</button>`).join('');
    info.querySelectorAll('button').forEach(b=>b.onclick=()=>b.dataset.k=='edit'?go('addEdge',{a:p}):go(b.dataset.k,p.id))}})};s.oninput=draw;draw()};
 pages.vertices=async m=>{m.append(E('h2','','Vertices <small>(listed in BFS order)</small>'+ds('BFS over every component with queue[] / visited[] arrays · adjacency lists')));const s=E('input','search'),out=E('div','card');s.placeholder='Search name, branch, floor, state, district, club…';m.append(s,out);
- const run=async()=>{const r=await api('VERTICES',s.value);out.innerHTML='<table><tr><th>Name<th>Branch<th>Floor<th>Place<th>Clubs<th>Other<th>Links<th></tr>'+r.people.map(p=>`<tr><td>${p.flag==1?'🚩 ':p.flag==2?'✅ ':''}<b>${esc(p.name)}</b><td>${esc(p.branch)}<td>${esc(p.floor)}<td>${esc(p.district)}${p.state?', '+esc(p.state):''}<td>${p.clubs.map(c=>`<span class=tag>${esc(c)}</span>`).join('')}<td>${p.extra.map((v,k)=>v?`<span class=tag>${esc(fields[k].name)}: ${esc(v)}</span>`:'').join('')}<td>${p.degree}<td><button data-e=${p.id}>Edit</button><button data-d=${p.id}>Delete</button>`).join('')+'</table>';
+ const run=async()=>{const r=await api('VERTICES',s.value);out.innerHTML='<table><tr><th>Name<th>Branch<th>Floor<th>Place<th>Clubs<th>Other<th>Links<th></tr>'+r.people.map(p=>`<tr><td>${p.flag==1?'🚩 ':p.flag==2?'✅ ':''}<b>${esc(p.name)}</b><td>${esc(p.branch)}<td>${esc(p.floor)}<td>${esc(p.district)}${p.state?', '+esc(p.state):''}<td>${p.clubs.map(c=>`<span class=tag>${esc(c)}</span>`).join('')}<td>${p.extra.map((v,k)=>v?`<span class=tag>${esc(fields[k].name)}: ${esc(v)}</span>`:'').join('')}<td>${p.degree}<td><button data-f=${p.id}:1 title="Flag suspect (click again to clear)" style="${p.flag==1?'background:#7a2a2a':''}">🚩</button><button data-f=${p.id}:2 title="Flag safe (click again to clear)" style="${p.flag==2?'background:#1f5a3a':''}">✅</button><button data-e=${p.id}>Edit</button><button data-d=${p.id}>Delete</button>`).join('')+'</table>';
+  out.querySelectorAll('[data-f]').forEach(b=>b.onclick=async()=>{const[id,f]=b.dataset.f.split(':');await api('SET_FLAG',id,byId[id].flag==f?'':f);await load();run()});
   out.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>go('addEdge',{a:byId[b.dataset.e]}));
   out.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{if(confirm('Delete '+byId[b.dataset.d].name+' and all their edges?')){await api('DELETE_PERSON',b.dataset.d);await load();run()}})};s.oninput=run;run()};
 pages.edges=async m=>{m.append(E('h2','','Edges <small>(adjacency lists parsed)</small>'+ds('array of singly linked adjacency lists, each undirected edge stored in both lists')));const s=E('input','search'),out=E('div','card');s.placeholder='Search by name or exact strength…';m.append(s,out);
@@ -103,8 +106,8 @@ pages.gangs=async m=>{const r=await api('GANGS');m.append(E('h2','','Gangs <smal
   ab=E('button','btn','Add members'),db=E('button','','Delete gang');ab.onclick=()=>go('gang',g);
   db.onclick=async()=>{if(confirm(`Forget gang "${g.name}"? (the edges stay)`)){await api('GANG_DELETE',g.name);go('gangs')}};c.append(ab,db);m.append(c)})};
 pages.gang=(m,g)=>{m.append(E('h2','',g?`Add to gang: ${esc(g.name)} <small>(new members get connected to everyone in the gang)</small>${ds('gang = array of member ids · each new member gets an edge to every old member in the adjacency lists')}`:'New gang <small>(keep adding members, press Finish to connect everyone to everyone)</small>'+ds('gang = array of member ids · all-pairs edge insert into adjacency lists (manual edges)')));
- const F=pform('Gang member'),ids=g?[...g.members]:[],nw=E('input'),nl=E('label','','Gang name *'),sw=E('input'),sl=E('label','','Gang friendship strength 1-100 (blank = '+(g?g.weight:50)+')'),add=E('button','btn','Add to gang'),fin=E('button','btn','Finish'),list=E('div','card','');
- nw.value=g?g.name:'';nw.disabled=!!g;nl.append(nw);sw.type='number';sw.min=1;sw.max=100;sw.style.maxWidth='200px';sl.append(sw);if(g)sl.style.display='none';
+ const F=pform('Gang member'),ids=g?[...g.members]:[],nw=E('input'),nl=E('label','','Gang name *'),sw=E('input'),sl=E('label','',g?'Gang strength 1-100 (change it to update every edge in the gang)':'Gang friendship strength 1-100 (blank = 50)'),add=E('button','btn','Add to gang'),fin=E('button','btn','Finish'),list=E('div','card','');
+ nw.value=g?g.name:'';nw.disabled=!!g;nl.append(nw);sw.type='number';sw.min=1;sw.max=100;sw.style.maxWidth='200px';sl.append(sw);if(g)sw.value=g.weight;
  const show=()=>list.innerHTML=`<h3>Gang so far (${ids.length})</h3>`+(ids.length?ids.map(chip).join(''):'<small>No members yet</small>');show();
  const addMember=async()=>{if(!F.name())throw Error('Name is required');const r=await api('SAVE_PERSON',...F.get());await load();if(!ids.includes(r.id))ids.push(r.id);F.set({});show()};
  add.onclick=async()=>{try{await addMember();toast('Added to gang')}catch(e){toast(e.message,1)}};
@@ -118,10 +121,37 @@ pages.connections=(m,pre)=>ask(m,'Connections of a person'+ds('graph = array of 
 pages.tree=(m,pre)=>ask(m,'Shortest-path tree'+ds('Dijkstra with dist[] / parent[] / visited[] arrays (manual edges first) · parent[] array forms the rooted tree (dashed = auto edge, amber outline = unconfirmed)'),['Root person'],async([id],out)=>{const d=await api('TREE',id,optStr()),box=E('div','vis');out.append(box);drawTree(box,d);
  if(d.unreachable.length)out.append(E('p','info','Not reachable: '+d.unreachable.map(chip).join('')))},pre,1);
 pages.top=(m,pre)=>ask(m,'Top 10 probable sources'+ds('graph = array of linked adjacency lists · Dijkstra with dist[] / parent[] / visited[] arrays (manual edges first) · repeated selection over dist[] for the top 10 · path rebuilt into an array'),['Person'],async([id],out)=>{const r=await api('TOP',id,optStr());
- out.append(E('div','card',r.sources.length?r.sources.map((s,i)=>`<div class=row><b>#${i+1}</b> ${chip(s.id)} <span class=pbar><i style="width:${s.prob}%"></i></span> <b>${s.prob}%</b> <small>cost ${s.route.cost} · ${s.route.hops} hop(s) · strength ${s.route.strength}</small> ${s.confirmed?'':unc}<br>${chain(s.route.path,s.route.weights,s.route.manual)}${s.alt?`<br><small>Shorter auto-path (unconfirmed): cost ${s.alt.cost} · ${s.alt.hops} hop(s)</small><br>${chain(s.alt.path,s.alt.weights,s.alt.manual)}`:''}</div>`).join('')+'<p class=info>Solid arrow = manual (confirmed) edge · dashed ┄ = auto edge (unconfirmed). Manual routes are always preferred.</p>':'No one is connected to this person yet.'))},pre,1);
+ out.append(E('div','card',r.sources.length?r.sources.map((s,i)=>`<div class=row><b>#${i+1}</b> ${chip(s.id)} <span class=pbar><i style="width:${s.prob}%"></i></span> <b>${s.prob}%</b> <small>cost ${s.route.cost} · ${s.route.hops} hop(s) · strength ${s.route.strength}</small> ${s.confirmed?'':unc}<br>${chain(s.route.path,s.route.weights,s.route.manual)}${why(s.route)}${s.alt?`<br><small>Shorter auto-path (unconfirmed): cost ${s.alt.cost} · ${s.alt.hops} hop(s)</small><br>${chain(s.alt.path,s.alt.weights,s.alt.manual)}${why(s.alt)}`:''}</div>`).join('')+'<p class=info>Solid arrow = manual (confirmed) edge · dashed ┄ = auto edge (unconfirmed). Manual routes are always preferred.</p>':'No one is connected to this person yet.'))},pre,1);
+pages.review=async m=>{m.append(E('h2','','Review edges <small>(confirm or weigh edges one by one — loops until you press Stop)</small>'+ds('edge list shuffled (Fisher–Yates) into an array used as a queue · skipped edges re-queued · confirm / weigh = adjacency-list edge update (manual) · delete = unlink from both lists')));
+ const st={c:0,d:0,s:0},sel=E('select','','<option value=auto>Auto edges only (unconfirmed)<option value=any>Random edges (auto + manual)'),top=E('div','card bar-row'),stage=E('div'),start=E('button','btn','▶ Start reviewing');
+ top.append(E('label','','Review').appendChild(sel).parentNode,start);m.append(top,stage);
+ let pool=[],skipped=[],run=false;
+ const shuf=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a},
+ fill=async()=>{await load();const es=(await api('EDGES','')).edges;pool=shuf(es.filter(e=>sel.value=='any'||!e.manual))},
+ det=p=>`<div class=info><b>${esc(p.name)}</b> ${p.flag==1?'🚩':p.flag==2?'✅':''}<br>${esc(p.branch||'-')} · ${esc(p.floor||'-')} · ${esc(p.district||'-')} ${esc(p.state||'')}<br>Clubs: ${esc((p.clubs||[]).join(', ')||'-')}${fields.map((f,i)=>p.extra[i]?`<br>${esc(f.name)}: ${esc(p.extra[i])}`:'').join('')}</div>`,
+ end=msg=>{run=false;stage.innerHTML='';stage.append(E('div','card',`<h3>${msg}</h3>Confirmed / weighed: <b>${st.c}</b> · Deleted: <b>${st.d}</b> · Skipped: <b>${st.s}</b>`))},
+ show=async()=>{if(!run)return;stage.innerHTML='';
+  if(!pool.length&&skipped.length){pool=shuf(skipped);skipped=[]}
+  if(!pool.length&&sel.value=='any')await fill();
+  if(!pool.length)return end(sel.value=='auto'?'🎉 No unconfirmed auto edges left':'No edges to review');
+  const e=pool.pop(),r=await api('EDGE_WHY',e.u,e.v),a=byId[e.u],b=byId[e.v],w=E('input');w.type='number';w.min=1;w.max=100;w.value=r.w;w.style.maxWidth='110px';
+  const c=E('div','card',`<h3>${r.manual?'Manual edge':'Auto edge <small>(unconfirmed)</small>'} · strength ${r.w}</h3>`),two=E('div','two');two.innerHTML=det(a)+det(b);c.append(two);
+  if(!r.manual)c.append(E('div','info','<b>Auto because:</b> '+(r.why.map(t=>`<span class=tag>${esc(t)}</span>`).join('')||'(no reason found)')));
+  const wl=E('label','','Strength 1-100 (change to weigh it)'),ok=E('button','btn',r.manual?'✅ Save':'✅ Confirm'),sk=E('button','','⏭ Skip'),del=E('button','','🗑 Delete edge'),stp=E('button','','⏹ Stop');wl.append(w);
+  const act=f=>async()=>{try{await f();show()}catch(x){toast(x.message,1)}};
+  ok.onclick=act(async()=>{await api('ADD_EDGE',e.u,e.v,w.value);st.c++});
+  sk.onclick=act(async()=>{skipped.push(e);st.s++});
+  del.onclick=act(async()=>{if(!confirm('Delete this edge?'))throw Error('Cancelled');await api('DELETE_EDGE',e.u,e.v);st.d++});
+  stp.onclick=()=>end('Stopped');
+  c.append(wl,E('p'),ok,sk,del,stp);stage.append(c)};
+ start.onclick=async()=>{st.c=st.d=st.s=0;skipped=[];await fill();run=true;show()}};
+pages.suspects=async m=>{m.append(E('h2','','Primary suspects <small>(most Suspect-flagged direct connections · top 10)</small>'+ds('array of linked adjacency lists scanned once, counting flagged neighbours into count[] / strength[] arrays · repeated max-selection over count[] for the top 10')));
+ const out=E('div'),run=async()=>{out.innerHTML='';const r=await api('SUSPECTS',optStr());
+  out.append(E('div','card',r.suspects.length?r.suspects.map((s,i)=>`<div class=row><b>#${i+1}</b> ${chip(s.id)} <b>${s.flagged}</b> flagged of ${s.degree} connection(s) · strength ${s.strength}<br>${s.with.map(w=>chip(w.id)+`<small>${w.manual?'':'┄'}${w.w}</small> `).join('')}</div>`).join('')+'<p class=info>Ranked by how many direct connections are flagged 🚩 Suspect (ties: stronger connections first). ✅ Safe people are left out. Dashed ┄ = auto edge.</p>':'Nobody is connected to a flagged suspect yet — flag some people 🚩 in the Vertices list first.'))};
+ m.append(optBar(run,1),out);await run()};
 pages.path=m=>{const bv=new Set(),be=[];let go2;
  const ex=()=>optStr()+(bv.size?';banv:'+[...bv].join(','):'')+(be.length?';bane:'+be.map(e=>e.join('-')).join(','):''),
- xr=x=>'<div class=row>'+x.path.map((id,i)=>{const last=i==x.path.length-1,au=!last&&!x.manual[i];return chip(id)+(i>0&&!last?`<button class=x data-v=${id} title="Avoid this person and find another path">✕</button>`:'')+(last?'':`<span class="arr${au?' auto':''}">${au?'┄':'─'}${x.weights[i]}${au?'┄':'─'}→</span><button class=x data-e="${id}-${x.path[i+1]}" title="Avoid this connection and find another path">✂</button>`)}).join('')+`</div><p>${x.hops} hop(s) · total strength ${x.strength}</p>`;
+ xr=x=>'<div class=row>'+x.path.map((id,i)=>{const last=i==x.path.length-1,au=!last&&!x.manual[i];return chip(id)+(i>0&&!last?`<button class=x data-v=${id} title="Avoid this person and find another path">✕</button>`:'')+(last?'':`<span class="arr${au?' auto':''}">${au?'┄':'─'}${x.weights[i]}${au?'┄':'─'}→</span><button class=x data-e="${id}-${x.path[i+1]}" title="Avoid this connection and find another path">✂</button>`)}).join('')+`</div><p>${x.hops} hop(s) · total strength ${x.strength}</p>`+why(x);
  go2=ask(m,'Strongest path between two people'+ds('graph = array of linked adjacency lists · Dijkstra with dist[] / parent[] / visited[] arrays, run on manual edges only and on all edges · removed people/edges kept as ban arrays · path rebuilt from parent[] into an array'),['From','To'],async([a,b],out)=>{const r=await api('PATH',a,b,ex());
   const main=r.found?(r.manual||r.auto):null;
   if(!r.found)out.append(E('div','card','No path left — these two are not connected'+(bv.size||be.length?' without the removed people/connections.':'.')));
@@ -151,7 +181,7 @@ pages.fields=async m=>{m.append(E('h2','','Extra fields <small>(each shared valu
   r.querySelector('[data-d]').onclick=()=>confirm(`Delete field "${f.name}"? Its values and the auto edges it created are removed.`)&&run(()=>api('DELETE_FIELD',i),'Field deleted')();list.append(r)});
  if(!fields.length)list.append(E('p','info','No extra fields yet.'));
  m.append(add,list,E('div','card info','Built-in fields (fixed in the C engine): Branch / Floor → 10 · District → 1 · Club → 20 · State → no edge'))};
-const NAV=[['graph','🕸️','Graph'],['vertices','👥','Vertices'],['edges','🔗','Edges'],['addVertex','➕','Add Vertex'],['addEdge','🤝','Add Edge'],['gangs','👯','Gangs'],['fields','🏷️','Fields'],['connections','🔍','Connections'],['tree','🌳','Shortest-Path Tree'],['top','🎯','Top 10 Sources'],['path','🛣️','Path Between Two'],['filter','🧩','Filter']];
+const NAV=[['graph','🕸️','Graph'],['vertices','👥','Vertices'],['edges','🔗','Edges'],['addVertex','➕','Add Vertex'],['addEdge','🤝','Add Edge'],['gangs','👯','Gangs'],['fields','🏷️','Fields'],['connections','🔍','Connections'],['tree','🌳','Shortest-Path Tree'],['top','🎯','Top 10 Sources'],['suspects','🕵️','Primary Suspects'],['review','🧐','Review Edges'],['path','🛣️','Path Between Two'],['filter','🧩','Filter']];
 $('nav').innerHTML=NAV.map(([p,i,l])=>`<a data-p=${p}>${i} ${l}</a>`).join('');$('nav').onclick=e=>e.target.dataset.p&&go(e.target.dataset.p);
 async function go(n,arg){document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.p==n));const m=$('#main');m.innerHTML='';try{await load();await pages[n](m,arg)}catch(e){toast(e.message,1)}}
 go('graph');

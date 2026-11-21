@@ -1519,6 +1519,24 @@ static void api_delete_edge(char** a)
  * Every route search therefore runs twice: manual edges only (preferred), and all edges.
  * A person is reached through auto edges only when no manual route exists. */
 
+/* the reasons behind an auto edge, as a JSON array of "kind: value" (mirrors auto_weight) */
+static void jwhy(int i, int j)
+{
+    char b[2 * FIELD_LEN + 16];
+    int c = 0;
+    putchar('[');
+#define WHY(...) do { snprintf(b, sizeof(b), __VA_ARGS__); if (c++) putchar(','); jstr(b); } while (0)
+    if (same_district(i, j)) WHY("district: %.47s", P[i].district);
+    if (same_branch(i, j))   WHY("branch: %.47s", P[i].branch);
+    if (same_floor(i, j))    WHY("floor: %.47s", P[i].floor);
+    for (int k = 0; k < P[i].nclubs; k++)
+        if (has_club(&P[j], P[i].club[k])) WHY("club: %.47s", P[i].club[k]);
+    for (int k = 0; k < nf; k++)
+        if (F[k].weight > 0 && same_extra(i, j, k)) WHY("%.47s: %.47s", F[k].name, P[i].extra[k]);
+#undef WHY
+    putchar(']');
+}
+
 /* one route as JSON: path, strength of each edge, manual flag of each edge, search cost, hops,
  * strength = sum of the real edge strengths (the search cost can be discounted by Suspect flags) */
 static void jroute(const int* parent, const int* dist, int t, int* path)
@@ -1538,6 +1556,13 @@ static void jroute(const int* parent, const int* dist, int t, int* path)
     {
         Node* e = find_edge(G[path[k]], path[k + 1]);
         printf("%s%d", k ? "," : "", e ? e->manual : 0);
+    }
+    printf("],\"why\":[");                       /* what makes each auto edge auto (empty for manual) */
+    for (int k = 0; k + 1 < len; k++)
+    {
+        Node* e = find_edge(G[path[k]], path[k + 1]);
+        printf("%s", k ? "," : "");
+        if (e && !e->manual) jwhy(path[k], path[k + 1]); else printf("[]");
     }
     printf("],\"cost\":%d,\"hops\":%d,\"strength\":%d}", dist[t], hops, sum);
 }
@@ -1640,7 +1665,8 @@ static void api_connections(char** a)
 /* TOP|id|opts : up to TOP_K most probable sources (Dijkstra, cost = 200 - strength).
  * Manual routes are preferred; a person with no manual route is listed through auto edges
  * ("confirmed":0).  "alt" = a shorter route that uses auto edges, shown separately.
- * Safe people are ranked low (cost x3).  prob = share of 1/rank among the listed sources. */
+ * Flagged Suspects are listed FIRST (then everyone else); a suspect's cost counts /3, a Safe person's x3.
+ * prob = share of 1/rank among the listed sources. */
 static void api_top(char** a)
 {
     int s = arg_id(A(0));
@@ -1660,14 +1686,19 @@ static void api_top(char** a)
     for (int i = 0; i < n; i++)
     {
         int c = dm[i] < INF ? dm[i] : df[i];
-        cost[i] = (c < INF && P[i].flag == FLAG_SAFE) ? c * 3 : c;
+        if (c < INF && P[i].flag == FLAG_SAFE)         c *= 3;                 /* safe: ranked low   */
+        if (c < INF && P[i].flag == FLAG_SUSPECT)      c = c / 3 > 0 ? c / 3 : 1; /* suspect: boosted */
+        cost[i] = c;
     }
 
     while (cnt < TOP_K)
     {
         int best = -1;
         for (int i = 0; i < n; i++)
-            if (i != s && !picked[i] && cost[i] < INF && (best == -1 || cost[i] < cost[best]))
+            if (i != s && !picked[i] && cost[i] < INF &&
+                (best == -1 ||
+                 (P[i].flag == FLAG_SUSPECT) > (P[best].flag == FLAG_SUSPECT) ||      /* suspects first */
+                 ((P[i].flag == FLAG_SUSPECT) == (P[best].flag == FLAG_SUSPECT) && cost[i] < cost[best])))
                 best = i;
         if (best == -1) break;
         picked[best] = 1;
@@ -1765,7 +1796,8 @@ static void api_gangs(void)
  *   new name      -> create the gang
  *   existing name -> the member list becomes the given one (members can be added)
  *   every NEW member gets a manual edge (gang weight) to every other member.
- *   weight empty -> DEFAULT_W for a new gang, unchanged for an existing one      */
+ *   weight empty -> DEFAULT_W for a new gang, unchanged for an existing one
+ *   a CHANGED weight is applied to every edge inside the gang                    */
 static void api_gang_save(char** a)
 {
     char name[FIELD_LEN];
@@ -1803,6 +1835,7 @@ static void api_gang_save(char** a)
         q++;
     }
     if (ni < 2) { jerr("A gang needs at least 2 members"); return; }
+    int existing = gi >= 0;
     if (gi < 0)
     {
         gi = ngr++;
@@ -1810,7 +1843,17 @@ static void api_gang_save(char** a)
         GR[gi].nm = 0;
     }
     int created = 0, updated = 0;
-    for (int x = 0; x < ni; x++)
+    int regen = existing && w != GR[gi].weight;   /* gang strength changed -> every gang edge follows it */
+    if (regen)
+    {
+        for (int x = 0; x < ni; x++)
+            for (int y = x + 1; y < ni; y++)
+            {
+                if (add_edge(ids[x], ids[y], w, 1)) created++;
+                else updated++;
+            }
+    }
+    for (int x = 0; x < ni && !regen; x++)
     {
         int is_new = 1;
         for (int k = 0; k < GR[gi].nm; k++) if (GR[gi].m[k] == ids[x]) is_new = 0;
@@ -1829,6 +1872,69 @@ static void api_gang_save(char** a)
     memcpy(GR[gi].m, ids, sizeof(int) * ni);
     save_data();
     printf("{\"ok\":true,\"created\":%d,\"updated\":%d}\n", created, updated);
+}
+
+/* SUSPECTS|opts : the TOP_K people with the most Suspect-flagged DIRECT connections.
+ * Safe people are left out.  Tie-break: total strength of those connections.
+ * opts (manual / minw) decide which edges count. */
+static void api_suspects(char** a)
+{
+    Opts o;
+    parse_opts(A(0), &o, -1, -1);
+    o.susp_only = 0;                              /* neighbours are counted, never filtered out */
+    int* cnt = (int*)calloc(n + 1, sizeof(int));
+    int* sum = (int*)calloc(n + 1, sizeof(int));
+    int* picked = (int*)calloc(n + 1, sizeof(int));
+    for (int u = 0; u < n; u++)
+        for (Node* t = G[u]; t != NULL; t = t->next)
+            if (P[t->nbr].flag == FLAG_SUSPECT && opt_edge_ok(&o, u, t)) { cnt[u]++; sum[u] += t->time; }
+
+    printf("{\"ok\":true,\"suspects\":[");
+    for (int k = 0, first = 1; k < TOP_K; k++)
+    {
+        int best = -1;
+        for (int i = 0; i < n; i++)
+            if (!picked[i] && cnt[i] > 0 && P[i].flag != FLAG_SAFE &&
+                (best == -1 || cnt[i] > cnt[best] || (cnt[i] == cnt[best] && sum[i] > sum[best])))
+                best = i;
+        if (best == -1) break;
+        picked[best] = 1;
+        if (!first) putchar(',');
+        first = 0;
+        printf("{\"id\":%d,\"flagged\":%d,\"degree\":%d,\"strength\":%d,\"with\":[", best, cnt[best], degree(best), sum[best]);
+        int f2 = 1;
+        for (Node* t = G[best]; t != NULL; t = t->next)
+            if (P[t->nbr].flag == FLAG_SUSPECT && opt_edge_ok(&o, best, t))
+            {
+                if (!f2) putchar(',');
+                f2 = 0;
+                printf("{\"id\":%d,\"w\":%d,\"manual\":%d}", t->nbr, t->time, t->manual);
+            }
+        printf("]}");
+    }
+    printf("]}\n");
+    free(cnt); free(sum); free(picked); free(o.banv);
+}
+
+/* EDGE_WHY|idA|idB : strength, type and (for an auto edge) the reasons behind it */
+static void api_edge_why(char** a)
+{
+    int u = arg_id(A(0)), v = arg_id(A(1));
+    Node* e = (u >= 0 && v >= 0) ? find_edge(G[u], v) : NULL;
+    if (!e) { jerr("No such edge"); return; }
+    printf("{\"ok\":true,\"w\":%d,\"manual\":%d,\"why\":", e->time, e->manual);
+    jwhy(u, v);
+    printf("}\n");
+}
+
+/* SET_FLAG|id|flag : 0 / empty = none, 1 = suspect, 2 = safe */
+static void api_set_flag(char** a)
+{
+    int id = arg_id(A(0));
+    if (id < 0) { jerr("Unknown person"); return; }
+    P[id].flag = (A(1)[0] == '1') ? FLAG_SUSPECT : (A(1)[0] == '2') ? FLAG_SAFE : FLAG_NONE;
+    save_data();
+    printf("{\"ok\":true}\n");
 }
 
 /* GANG_DELETE|name : forget the gang (the edges stay) */
@@ -1876,6 +1982,9 @@ static void api_loop(void)
         else if (!strcmp(cmd, "GANGS"))         api_gangs();
         else if (!strcmp(cmd, "GANG_SAVE"))     api_gang_save(a);
         else if (!strcmp(cmd, "GANG_DELETE"))   api_gang_delete(a);
+        else if (!strcmp(cmd, "SET_FLAG"))      api_set_flag(a);
+        else if (!strcmp(cmd, "SUSPECTS"))      api_suspects(a);
+        else if (!strcmp(cmd, "EDGE_WHY"))      api_edge_why(a);
         else if (!strcmp(cmd, "SAMPLE"))        { load_sample(); printf("{\"ok\":true}\n"); }
         else                                    jerr("Unknown command");
         fflush(stdout);
