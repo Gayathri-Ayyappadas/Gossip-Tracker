@@ -3,6 +3,9 @@ All logic (graph, BFS, Dijkstra, auto-connections, filters) is in **engine/gossi
 `server.py` starts that engine and serves the web page in `frontend/`.
 Your data is saved automatically after every change in `%APPDATA%\GossipTracker\data.txt` (Windows) or `~/.gossip-tracker/data.txt`.
 
+## Gangs
+Sidebar -> **Gangs** lists your gangs. **New gang**: name it, fill in a member, press **Add to gang**, repeat, then **Finish** connects every member to every other member (strength blank = 50). On a gang, **Add members** connects each new member to everyone already in it. Deleting a gang keeps its edges. Gangs are saved in the data file.
+
 ## Extra fields
 Sidebar -> **Fields**: add a field with an auto-edge weight (people sharing the same value get an edge of that weight; 0 = none; weights from all shared reasons add up, max 100), change its weight, or delete it. New fields appear in the person forms, vertex list and Filter. The same options exist in the C terminal menu (**10. Manage Extra Fields**): `gcc -O2 -o gossip engine/gossip_tracker.c && ./gossip`.
 

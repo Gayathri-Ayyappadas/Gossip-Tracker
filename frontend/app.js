@@ -89,6 +89,21 @@ pages.addEdge=(m,o={})=>{m.append(E('h2','',o.b?'Edit edge':o.a?'Edit person <sm
   const ra=await api('SAVE_PERSON',...A.get());let t=`${A.name()} saved`,au=ra.auto;
   if(!only){const rb=await api('SAVE_PERSON',...B.get()),re=await api('ADD_EDGE',ra.id,rb.id,w.value);au+=rb.auto;t=`${re.created?'Edge added':'Edge updated'}: ${A.name()} — ${B.name()} (${re.w})`}
   toast(`${t} · ${au} auto link(s)`);await load();if(o.a)go(o.b?'edges':'vertices');else{A.set({});B.set({});w.value=''}}catch(e){toast(e.message,1)}}};
+pages.gangs=async m=>{const r=await api('GANGS');m.append(E('h2','','Gangs <small>(everyone in a gang is connected to everyone)</small>'));
+ const nb=E('button','btn','➕ New gang');nb.onclick=()=>go('gang');m.append(nb);
+ if(!r.gangs.length)m.append(E('div','card info','No gangs yet.'));
+ r.gangs.forEach(g=>{const c=E('div','card',`<h3>${esc(g.name)} <small>${g.members.length} members · strength ${g.weight}</small></h3>`+g.members.map(chip).join('')+'<p></p>'),
+  ab=E('button','btn','Add members'),db=E('button','','Delete gang');ab.onclick=()=>go('gang',g);
+  db.onclick=async()=>{if(confirm(`Forget gang "${g.name}"? (the edges stay)`)){await api('GANG_DELETE',g.name);go('gangs')}};c.append(ab,db);m.append(c)})};
+pages.gang=(m,g)=>{m.append(E('h2','',g?`Add to gang: ${esc(g.name)} <small>(new members get connected to everyone in the gang)</small>`:'New gang <small>(keep adding members, press Finish to connect everyone to everyone)</small>'));
+ const F=pform('Gang member'),ids=g?[...g.members]:[],nw=E('input'),nl=E('label','','Gang name *'),sw=E('input'),sl=E('label','','Gang friendship strength 1-100 (blank = '+(g?g.weight:50)+')'),add=E('button','btn','Add to gang'),fin=E('button','btn','Finish'),list=E('div','card','');
+ nw.value=g?g.name:'';nw.disabled=!!g;nl.append(nw);sw.type='number';sw.min=1;sw.max=100;sw.style.maxWidth='200px';sl.append(sw);if(g)sl.style.display='none';
+ const show=()=>list.innerHTML=`<h3>Gang so far (${ids.length})</h3>`+(ids.length?ids.map(chip).join(''):'<small>No members yet</small>');show();
+ const addMember=async()=>{if(!F.name())throw Error('Name is required');const r=await api('SAVE_PERSON',...F.get());await load();if(!ids.includes(r.id))ids.push(r.id);F.set({});show()};
+ add.onclick=async()=>{try{await addMember();toast('Added to gang')}catch(e){toast(e.message,1)}};
+ fin.onclick=async()=>{try{if(F.name())await addMember();const r=await api('GANG_SAVE',nw.value,sw.value,ids.join(','));
+  toast(`Gang saved · ${r.created} edge(s) added, ${r.updated} updated`);go('gangs')}catch(e){toast(e.message,1)}};
+ m.append(E('div','card','').appendChild(nl).parentNode,E('div','card','').appendChild(sl).parentNode,list,F.el,add,fin)};
 pages.connections=(m,pre)=>ask(m,'Connections of a person',['Person'],async([id],out)=>{const r=await api('CONNECTIONS',id);
  out.append(E('div','card',`<h3>Direct (${r.direct.length})</h3>`+r.direct.map(d=>`<div class=row>${chip(d.id)} ${bar(d.w)} <small>${d.manual?'manual':'auto'}</small></div>`).join('')),
   E('div','card',`<h3>Indirect (${r.indirect.length})</h3>`+r.indirect.map(d=>`<div class=row>${chain(d.path)} <small>${d.hops} hops</small></div>`).join('')),
@@ -115,7 +130,7 @@ pages.fields=async m=>{m.append(E('h2','','Extra fields <small>(each shared valu
   r.querySelector('[data-d]').onclick=()=>confirm(`Delete field "${f.name}"? Its values and the auto edges it created are removed.`)&&run(()=>api('DELETE_FIELD',i),'Field deleted')();list.append(r)});
  if(!fields.length)list.append(E('p','info','No extra fields yet.'));
  m.append(add,list,E('div','card info','Built-in fields (fixed in the C engine): Branch / Floor → 10 · District → 1 · Club → 20 · State → no edge'))};
-const NAV=[['graph','🕸️','Graph'],['vertices','👥','Vertices'],['edges','🔗','Edges'],['addVertex','➕','Add Vertex'],['addEdge','🤝','Add Edge'],['fields','🏷️','Fields'],['connections','🔍','Connections'],['tree','🌳','Shortest-Path Tree'],['top','🎯','Top 10 Sources'],['path','🛣️','Path Between Two'],['filter','🧩','Filter']];
+const NAV=[['graph','🕸️','Graph'],['vertices','👥','Vertices'],['edges','🔗','Edges'],['addVertex','➕','Add Vertex'],['addEdge','🤝','Add Edge'],['gangs','👯','Gangs'],['fields','🏷️','Fields'],['connections','🔍','Connections'],['tree','🌳','Shortest-Path Tree'],['top','🎯','Top 10 Sources'],['path','🛣️','Path Between Two'],['filter','🧩','Filter']];
 $('nav').innerHTML=NAV.map(([p,i,l])=>`<a data-p=${p}>${i} ${l}</a>`).join('');$('nav').onclick=e=>e.target.dataset.p&&go(e.target.dataset.p);
 async function go(n,arg){document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.p==n));const m=$('#main');m.innerHTML='';try{await load();await pages[n](m,arg)}catch(e){toast(e.message,1)}}
 go('graph');

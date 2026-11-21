@@ -77,7 +77,14 @@ typedef struct
 /* an extra field: people sharing its value get an auto edge of this weight (0 = no edge) */
 typedef struct { char name[FIELD_LEN]; int weight; } Field;
 
+/* a gang: named group, everyone in it is connected to everyone (manual edges of w) */
+#define MAX_GANGS        50
+#define MAX_GANG_MEMBERS 200
+typedef struct { char name[FIELD_LEN]; int weight; int nm; int m[MAX_GANG_MEMBERS]; } Gang;
+
 /* ---------------- globals ---------------- */
+static Gang        GR[MAX_GANGS];       /* gangs                          */
+static int         ngr = 0;             /* number of gangs                */
 static Person*     P = NULL;            /* people (index = vertex number) */
 static Graph       G = NULL;            /* adjacency lists                */
 static Field       F[MAX_FIELDS];       /* extra fields                   */
@@ -282,6 +289,17 @@ static void delete_person(int d)
     for (int i = 0; i < n; i++)
         for (Node* x = G[i]; x; x = x->next)
             if (x->nbr > d) x->nbr--;
+    for (int g = 0; g < ngr; g++)                 /* drop / renumber gang members */
+    {
+        int c = 0;
+        for (int k = 0; k < GR[g].nm; k++)
+        {
+            int id = GR[g].m[k];
+            if (id == d) continue;
+            GR[g].m[c++] = id > d ? id - 1 : id;
+        }
+        GR[g].nm = c;
+    }
 }
 
 /* ===================================================================
@@ -626,6 +644,12 @@ static void save_data(void)
     for (int u = 0; u < n; u++)
         for (Node* t = G[u]; t != NULL; t = t->next)
             if (u < t->nbr) fprintf(f, "E|%d|%d|%d|%d\n", u, t->nbr, t->time, t->manual);
+    for (int g = 0; g < ngr; g++)                 /* G|name|weight|id,id,id */
+    {
+        fprintf(f, "G|%s|%d|", GR[g].name, GR[g].weight);
+        for (int k = 0; k < GR[g].nm; k++) fprintf(f, "%s%d", k ? "," : "", GR[g].m[k]);
+        fprintf(f, "\n");
+    }
     fclose(f);
 #ifdef _WIN32
     remove(datafile);
@@ -662,6 +686,21 @@ static void load_data(void)
             int u = atoi(tok[1]), v = atoi(tok[2]);
             if (u >= 0 && v >= 0 && u < n && v < n && u != v)
                 add_edge(u, v, atoi(tok[3]), atoi(tok[4]));
+        }
+        else if (tok[0][0] == 'G' && nt >= 3 && ngr < MAX_GANGS)
+        {
+            Gang* g = &GR[ngr++];
+            copy_field(g->name, tok[1], FIELD_LEN);
+            g->weight = atoi(tok[2]);
+            g->nm = 0;
+            for (char* q = nt >= 4 ? tok[3] : ""; *q && g->nm < MAX_GANG_MEMBERS; )
+            {
+                int id = atoi(q);
+                if (id >= 0 && id < n) g->m[g->nm++] = id;
+                q = strchr(q, ',');
+                if (!q) break;
+                q++;
+            }
         }
     }
     fclose(f);
@@ -1541,6 +1580,106 @@ static void api_filter(char** a)
     free(in);
 }
 
+/* GANGS : list every gang */
+static void api_gangs(void)
+{
+    printf("{\"ok\":true,\"gangs\":[");
+    for (int g = 0; g < ngr; g++)
+    {
+        printf("%s{\"name\":", g ? "," : "");
+        jstr(GR[g].name);
+        printf(",\"weight\":%d,\"members\":", GR[g].weight);
+        jarray(GR[g].m, GR[g].nm);
+        putchar('}');
+    }
+    printf("]}\n");
+}
+
+/* GANG_SAVE|name|weight|id,id,id
+ *   new name      -> create the gang
+ *   existing name -> the member list becomes the given one (members can be added)
+ *   every NEW member gets a manual edge (gang weight) to every other member.
+ *   weight empty -> DEFAULT_W for a new gang, unchanged for an existing one      */
+static void api_gang_save(char** a)
+{
+    char name[FIELD_LEN];
+    copy_field(name, A(0), FIELD_LEN);
+    trim(name);
+    if (!name[0]) { jerr("Gang name is required"); return; }
+    int gi = -1;
+    for (int g = 0; g < ngr; g++) if (ci_equal(GR[g].name, name)) gi = g;
+    if (gi < 0 && ngr >= MAX_GANGS) { jerr("At most 50 gangs"); return; }
+    int w = gi >= 0 ? GR[gi].weight : DEFAULT_W;
+    if (A(1)[0])
+    {
+        char* e;
+        long x = strtol(A(1), &e, 10);
+        if (*e != '\0' || x < 1 || x > MAX_W) { jerr("Strength must be a number from 1 to 100"); return; }
+        w = (int)x;
+    }
+    int ids[MAX_GANG_MEMBERS], ni = 0;
+    for (const char* q = A(2); *q; )
+    {
+        char num[16]; int l = 0;
+        while (q[l] && q[l] != ',' && l < 15) { num[l] = q[l]; l++; }
+        num[l] = '\0';
+        int id = arg_id(num);
+        if (id < 0) { jerr("Unknown person in gang"); return; }
+        int dup = 0;
+        for (int k = 0; k < ni; k++) if (ids[k] == id) dup = 1;
+        if (!dup)
+        {
+            if (ni >= MAX_GANG_MEMBERS) { jerr("Gang too big"); return; }
+            ids[ni++] = id;
+        }
+        q = strchr(q, ',');
+        if (!q) break;
+        q++;
+    }
+    if (ni < 2) { jerr("A gang needs at least 2 members"); return; }
+    if (gi < 0)
+    {
+        gi = ngr++;
+        copy_field(GR[gi].name, name, FIELD_LEN);
+        GR[gi].nm = 0;
+    }
+    int created = 0, updated = 0;
+    for (int x = 0; x < ni; x++)
+    {
+        int is_new = 1;
+        for (int k = 0; k < GR[gi].nm; k++) if (GR[gi].m[k] == ids[x]) is_new = 0;
+        if (!is_new) continue;
+        for (int y = 0; y < ni; y++)
+        {
+            if (y == x) continue;
+            int old_y = 0;                        /* pair of two NEW members is done once */
+            for (int k = 0; k < GR[gi].nm; k++) if (GR[gi].m[k] == ids[y]) old_y = 1;
+            if (!old_y && y < x) continue;
+            if (add_edge(ids[x], ids[y], w, 1)) created++; else updated++;
+        }
+    }
+    GR[gi].weight = w;
+    GR[gi].nm = ni;
+    memcpy(GR[gi].m, ids, sizeof(int) * ni);
+    save_data();
+    printf("{\"ok\":true,\"created\":%d,\"updated\":%d}\n", created, updated);
+}
+
+/* GANG_DELETE|name : forget the gang (the edges stay) */
+static void api_gang_delete(char** a)
+{
+    for (int g = 0; g < ngr; g++)
+        if (ci_equal(GR[g].name, A(0)))
+        {
+            for (int k = g; k < ngr - 1; k++) GR[k] = GR[k + 1];
+            ngr--;
+            save_data();
+            printf("{\"ok\":true}\n");
+            return;
+        }
+    jerr("No such gang");
+}
+
 static void api_loop(void)
 {
     char line[LINE_LEN];
@@ -1568,6 +1707,9 @@ static void api_loop(void)
         else if (!strcmp(cmd, "ADD_FIELD"))     api_add_field(a);
         else if (!strcmp(cmd, "SET_WEIGHT"))    api_set_weight(a);
         else if (!strcmp(cmd, "DELETE_FIELD"))  api_delete_field(a);
+        else if (!strcmp(cmd, "GANGS"))         api_gangs();
+        else if (!strcmp(cmd, "GANG_SAVE"))     api_gang_save(a);
+        else if (!strcmp(cmd, "GANG_DELETE"))   api_gang_delete(a);
         else if (!strcmp(cmd, "SAMPLE"))        { load_sample(); printf("{\"ok\":true}\n"); }
         else                                    jerr("Unknown command");
         fflush(stdout);
