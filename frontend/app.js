@@ -3,9 +3,9 @@ const NS='http://www.w3.org/2000/svg',$=s=>document.querySelector(s),
 E=(t,c,h)=>{const e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e},
 esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
 S=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.append(e);return e};
-let people=[],byId={};const pages={};
+let people=[],byId={},fields=[];const pages={};
 async function api(...a){const r=await fetch('/api',{method:'POST',body:a.map(x=>String(x??'').replace(/[|\r\n]/g,' ')).join('|')}),j=await r.json();if(!j.ok)throw Error(j.error);return j}
-async function load(){const g=await api('GRAPH');people=g.people;byId={};people.forEach(p=>byId[p.id]=p);$('#names').innerHTML=people.map(p=>`<option value="${esc(p.name)}">`).join('');return g}
+async function load(){const g=await api('GRAPH');people=g.people;fields=g.fields||[];byId={};people.forEach(p=>byId[p.id]=p);$('#names').innerHTML=people.map(p=>`<option value="${esc(p.name)}">`).join('');return g}
 function toast(t,bad){const d=E('div','toast'+(bad?' bad':''),esc(t));document.body.append(d);setTimeout(()=>d.remove(),3200)}
 const col=b=>b?`hsl(${[...b].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7)},65%,55%)`:'#8a97b0',
 bar=w=>`<span class=bar><i style="width:${w}%;background:hsl(${w*1.2},75%,50%)"></i></span> ${w}`,
@@ -53,13 +53,13 @@ function drawTree(box,d){const z=zoomSVG(box),ch={},pos={};let leaf=0;d.nodes.fo
   const c=S('text',{x:p.x,y:p.y+4,'text-anchor':'middle',fill:'#000','font-size':10},z.g);c.textContent=n.id==d.root?'root':n.cost});z.fit()}
 
 /* ---------- person form (used by Add Vertex / Add Edge / edit) ---------- */
-function pform(title){const el=E('div','card pf',`<h3>${title}</h3><label>Name *<input class=n list=names></label><label>Branch<select class=b></select></label><label>Floor<select class=f></select></label><label>State / UT<select class=s></select></label><label>District<select class=d></select></label><label>Clubs (comma separated, max 5)<input class=c></label>`),q=c=>el.querySelector('.'+c);let id='';
+function pform(title){const el=E('div','card pf',`<h3>${title}</h3><label>Name *<input class=n list=names></label><label>Branch<select class=b></select></label><label>Floor<select class=f></select></label><label>State / UT<select class=s></select></label><label>District<select class=d></select></label><label>Clubs (comma separated, max 5)<input class=c></label>`+fields.map(f=>`<label>${esc(f.name)} <small>(auto edge ${f.weight||'off'})</small><input class=x></label>`).join('')),q=c=>el.querySelector('.'+c);let id='';
  const fill=(s,o)=>s.innerHTML='<option value="">—</option>'+o.map(x=>`<option value="${esc(x[0])}">${esc(x[1])}</option>`).join(''),dup=a=>a.map(x=>[x,x]);
  fill(q('b'),BRANCHES);fill(q('f'),dup(FLOORS));fill(q('s'),dup([...Object.keys(STATES),...Object.keys(UNION_TERRITORIES)]));
  const dist=()=>fill(q('d'),dup(DISTRICTS[q('s').value]||[]));dist();q('s').onchange=dist;
- const set=o=>{id=o.id??'';q('n').value=o.name||'';q('b').value=o.branch||'';q('f').value=o.floor||'';q('s').value=o.state||'';dist();q('d').value=o.district||'';q('c').value=(o.clubs||[]).join(', ')};
+ const set=o=>{id=o.id??'';q('n').value=o.name||'';q('b').value=o.branch||'';q('f').value=o.floor||'';q('s').value=o.state||'';dist();q('d').value=o.district||'';q('c').value=(o.clubs||[]).join(', ');el.querySelectorAll('.x').forEach((x,k)=>x.value=(o.extra||[])[k]||'')};
  q('n').onchange=()=>{if(id==='' ){const o=people.find(x=>x.name.toLowerCase()==q('n').value.trim().toLowerCase());if(o){set(o);id=''}}};
- return{el,set,name:()=>q('n').value.trim(),id:()=>id,get:()=>[id,q('n').value.trim(),q('b').value,q('f').value,q('s').value,q('d').value,q('c').value.split(',').map(s=>s.trim()).filter(Boolean).slice(0,5).join(',')]}}
+ return{el,set,name:()=>q('n').value.trim(),id:()=>id,get:()=>[id,q('n').value.trim(),q('b').value,q('f').value,q('s').value,q('d').value,q('c').value.split(',').map(s=>s.trim()).filter(Boolean).slice(0,5).join(','),...[...el.querySelectorAll('.x')].map(x=>x.value.trim())]}}
 function picker(label){const el=E('label','',label+'<input list=names placeholder="type a name">'),i=el.querySelector('input');
  return{el,set:id=>i.value=byId[id].name,id:()=>{const p=people.find(x=>x.name.toLowerCase()==i.value.trim().toLowerCase());if(!p)throw Error('Choose '+label.toLowerCase()+' from the list');return p.id}}}
 function ask(m,title,labels,run,pre){m.append(E('h2','',title));const bx=E('div','card bar-row'),ps=labels.map(l=>{const p=picker(l);bx.append(p.el);return p}),b=E('button','btn','Show'),out=E('div');bx.append(b);m.append(bx,out);
@@ -69,11 +69,11 @@ function ask(m,title,labels,run,pre){m.append(E('h2','',title));const bx=E('div'
 pages.graph=async m=>{const g=await load();m.append(E('h2','',`Graph <small>${g.people.length} people · ${g.edges.length} edges · dashed = auto edge</small>`));
  if(!g.people.length){const b=E('button','btn','Load sample data');b.onclick=async()=>{await api('SAMPLE');go('graph')};m.append(E('p','','Nothing here yet — add people or '),b);return}
  const s=E('input','search'),info=E('div','info','Click a bubble for actions · scroll to zoom · drag the background to pan · drag a bubble to move it'),box=E('div','vis tall');s.placeholder='Highlight people…';m.append(s,box,info);
- const draw=()=>{const q=s.value.toLowerCase();drawGraph(box,g.people,g.edges,{hl:q?new Set(g.people.filter(p=>[p.name,p.branch,p.floor,p.state,p.district,...p.clubs].join(' ').toLowerCase().includes(q)).map(p=>p.id)):null,
+ const draw=()=>{const q=s.value.toLowerCase();drawGraph(box,g.people,g.edges,{hl:q?new Set(g.people.filter(p=>[p.name,p.branch,p.floor,p.state,p.district,...p.clubs,...p.extra].join(' ').toLowerCase().includes(q)).map(p=>p.id)):null,
   click:p=>{info.innerHTML=`<b>${esc(p.name)}</b> ${esc(p.branch)} ${esc(p.floor)} — `+[['connections','Connections'],['tree','Tree'],['top','Top 10'],['edit','Edit']].map(([k,l])=>`<button data-k=${k}>${l}</button>`).join('');
    info.querySelectorAll('button').forEach(b=>b.onclick=()=>b.dataset.k=='edit'?go('addEdge',{a:p}):go(b.dataset.k,p.id))}})};s.oninput=draw;draw()};
 pages.vertices=async m=>{m.append(E('h2','','Vertices <small>(listed in BFS order)</small>'));const s=E('input','search'),out=E('div','card');s.placeholder='Search name, branch, floor, state, district, club…';m.append(s,out);
- const run=async()=>{const r=await api('VERTICES',s.value);out.innerHTML='<table><tr><th>Name<th>Branch<th>Floor<th>Place<th>Clubs<th>Links<th></tr>'+r.people.map(p=>`<tr><td><b>${esc(p.name)}</b><td>${esc(p.branch)}<td>${esc(p.floor)}<td>${esc(p.district)}${p.state?', '+esc(p.state):''}<td>${p.clubs.map(c=>`<span class=tag>${esc(c)}</span>`).join('')}<td>${p.degree}<td><button data-e=${p.id}>Edit</button><button data-d=${p.id}>Delete</button>`).join('')+'</table>';
+ const run=async()=>{const r=await api('VERTICES',s.value);out.innerHTML='<table><tr><th>Name<th>Branch<th>Floor<th>Place<th>Clubs<th>Other<th>Links<th></tr>'+r.people.map(p=>`<tr><td><b>${esc(p.name)}</b><td>${esc(p.branch)}<td>${esc(p.floor)}<td>${esc(p.district)}${p.state?', '+esc(p.state):''}<td>${p.clubs.map(c=>`<span class=tag>${esc(c)}</span>`).join('')}<td>${p.extra.map((v,k)=>v?`<span class=tag>${esc(fields[k].name)}: ${esc(v)}</span>`:'').join('')}<td>${p.degree}<td><button data-e=${p.id}>Edit</button><button data-d=${p.id}>Delete</button>`).join('')+'</table>';
   out.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>go('addEdge',{a:byId[b.dataset.e]}));
   out.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{if(confirm('Delete '+byId[b.dataset.d].name+' and all their edges?')){await api('DELETE_PERSON',b.dataset.d);await load();run()}})};s.oninput=run;run()};
 pages.edges=async m=>{m.append(E('h2','','Edges <small>(adjacency lists parsed)</small>'));const s=E('input','search'),out=E('div','card');s.placeholder='Search by name or exact strength…';m.append(s,out);
@@ -99,14 +99,23 @@ pages.top=(m,pre)=>ask(m,'Top 10 probable sources',['Person'],async([id],out)=>{
  out.append(E('div','card',r.sources.length?r.sources.map((s,i)=>`<div class=row><b>#${i+1}</b> ${chip(s.id)} <span class=pbar><i style="width:${s.prob}%"></i></span> <b>${s.prob}%</b> <small>cost ${s.cost} · ${s.hops} hop(s) · strength ${s.strength}</small><br>${chain(s.path)}</div>`).join(''):'No one is connected to this person yet.'))},pre);
 pages.path=m=>ask(m,'Strongest path between two people',['From','To'],async([a,b],out)=>{const r=await api('PATH',a,b);
  out.append(E('div','card',r.found?`${chain(r.path,r.weights)}<p>${r.hops} hop(s) · total strength ${r.strength} · cost ${r.cost}</p>`:'No path — these two are not connected.'))});
-pages.filter=async m=>{m.append(E('h2','','Filter by parameter'));const bx=E('div','card bar-row'),k=E('select','','<option>branch<option>floor<option>state<option>district<option>club'),v=E('select'),b=E('button','btn','Show'),out=E('div');
- const vals={branch:BRANCHES.map(x=>x[0]),floor:FLOORS,state:[...Object.keys(STATES),...Object.keys(UNION_TERRITORIES)],district:[...new Set(Object.values(DISTRICTS).flat())].sort(),club:[...new Set(people.flatMap(p=>p.clubs))]};
+pages.filter=async m=>{m.append(E('h2','','Filter by parameter'));const bx=E('div','card bar-row'),k=E('select','','<option>branch<option>floor<option>state<option>district<option>club'+fields.map(f=>`<option>${esc(f.name)}`).join('')),v=E('select'),b=E('button','btn','Show'),out=E('div');
+ const vals={branch:BRANCHES.map(x=>x[0]),floor:FLOORS,state:[...Object.keys(STATES),...Object.keys(UNION_TERRITORIES)],district:[...new Set(Object.values(DISTRICTS).flat())].sort(),club:[...new Set(people.flatMap(p=>p.clubs))],...Object.fromEntries(fields.map((f,i)=>[f.name,[...new Set(people.map(p=>p.extra[i]).filter(Boolean))]]))};
  const fv=()=>v.innerHTML=vals[k.value].map(x=>`<option>${esc(x)}`).join('');fv();k.onchange=fv;
  [['Parameter',k],['Value',v]].forEach(([l,e])=>bx.append(E('label','',l).appendChild(e).parentNode));bx.append(b);m.append(bx,out);
  b.onclick=async()=>{out.innerHTML='';try{const r=await api('FILTER',k.value,v.value);if(!r.people.length){out.append(E('p','info','Nobody matches.'));return}
   const box=E('div','vis');out.append(E('p','info',`${r.people.length} people match`),box,E('div','card',r.people.map(p=>chip(p.id)).join('')));drawGraph(box,r.people,r.edges,{})}catch(e){toast(e.message,1)}}};
 
-const NAV=[['graph','🕸️','Graph'],['vertices','👥','Vertices'],['edges','🔗','Edges'],['addVertex','➕','Add Vertex'],['addEdge','🤝','Add Edge'],['connections','🔍','Connections'],['tree','🌳','Shortest-Path Tree'],['top','🎯','Top 10 Sources'],['path','🛣️','Path Between Two'],['filter','🧩','Filter']];
+pages.fields=async m=>{m.append(E('h2','','Extra fields <small>(people with the same value get an auto edge)</small>'));
+ const add=E('div','card bar-row','<label>New field name<input class=fn placeholder="e.g. Hostel"></label><label>Auto edge weight 0-100 (0 = no edge)<input class=fw type=number min=0 max=100 value=10></label>'),b=E('button','btn','Add field'),list=E('div','card','<h3>Your fields</h3>');add.append(b);
+ const run=(fn,msg)=>async()=>{try{await fn();toast(msg);go('fields')}catch(e){toast(e.message,1)}};
+ b.onclick=run(()=>api('ADD_FIELD',add.querySelector('.fn').value,add.querySelector('.fw').value),'Field added');
+ fields.forEach((f,i)=>{const r=E('div','row',`<b>${esc(f.name)}</b> &nbsp; auto weight <input type=number min=0 max=100 value=${f.weight} style="width:80px;display:inline"> <button data-s>Set weight</button><button data-d>Delete</button>`);
+  r.querySelector('[data-s]').onclick=run(()=>api('SET_WEIGHT',i,r.querySelector('input').value),'Weight set — auto edges recalculated');
+  r.querySelector('[data-d]').onclick=()=>confirm(`Delete field "${f.name}"? Its values and the auto edges it created are removed.`)&&run(()=>api('DELETE_FIELD',i),'Field deleted')();list.append(r)});
+ if(!fields.length)list.append(E('p','info','No extra fields yet.'));
+ m.append(add,list,E('div','card info','Built-in fields (fixed in the C engine): Branch / Floor → 10 · District → 1 · Club → 20 · State → no edge'))};
+const NAV=[['graph','🕸️','Graph'],['vertices','👥','Vertices'],['edges','🔗','Edges'],['addVertex','➕','Add Vertex'],['addEdge','🤝','Add Edge'],['fields','🏷️','Fields'],['connections','🔍','Connections'],['tree','🌳','Shortest-Path Tree'],['top','🎯','Top 10 Sources'],['path','🛣️','Path Between Two'],['filter','🧩','Filter']];
 $('nav').innerHTML=NAV.map(([p,i,l])=>`<a data-p=${p}>${i} ${l}</a>`).join('');$('nav').onclick=e=>e.target.dataset.p&&go(e.target.dataset.p);
 async function go(n,arg){document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.p==n));const m=$('#main');m.innerHTML='';try{await load();await pages[n](m,arg)}catch(e){toast(e.message,1)}}
 go('graph');

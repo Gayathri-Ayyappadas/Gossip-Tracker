@@ -15,6 +15,9 @@
  *      print_path(parent, i)          Dijkstra file, Q1
  *      freeGraph / prngraph           BFS_DFS file
  *
+ *  Extra fields: user-defined parameters (menu 10). People sharing a value get an
+ *  auto edge of the field's weight (0 = none); the same logic serves the web API.
+ *
  *  Two ways to run it:
  *      ./gossip            terminal menu (text)
  *      ./gossip --api      line protocol used by the web frontend
@@ -34,6 +37,7 @@
 #define NAME_LEN        60
 #define FIELD_LEN       48
 #define MAX_CLUBS       5
+#define MAX_FIELDS      10      /* extra fields the user can add              */
 #define LINE_LEN        4096
 #define INF             1000000000
 
@@ -67,11 +71,17 @@ typedef struct
     char district[FIELD_LEN];
     char club[MAX_CLUBS][FIELD_LEN];
     int  nclubs;
+    char extra[MAX_FIELDS][FIELD_LEN];  /* value of each extra field ("" = none) */
 } Person;
+
+/* an extra field: people sharing its value get an auto edge of this weight (0 = no edge) */
+typedef struct { char name[FIELD_LEN]; int weight; } Field;
 
 /* ---------------- globals ---------------- */
 static Person*     P = NULL;            /* people (index = vertex number) */
 static Graph       G = NULL;            /* adjacency lists                */
+static Field       F[MAX_FIELDS];       /* extra fields                   */
+static int         nf = 0;              /* number of extra fields         */
 static int         n = 0;               /* number of people               */
 static int         cap = 0;             /* allocated capacity             */
 static const char* datafile = "data.txt";
@@ -173,6 +183,14 @@ static int find_person(const char* name)
 {
     for (int i = 0; i < n; i++)
         if (ci_equal(P[i].name, name)) return i;
+    return -1;
+}
+
+/* extra fields: find by name, shift out on delete */
+static int find_field(const char* name)
+{
+    for (int k = 0; k < nf; k++)
+        if (ci_equal(F[k].name, name)) return k;
     return -1;
 }
 
@@ -296,12 +314,19 @@ static int same_floor(int i, int j)
     return P[i].floor[0] && ci_equal(P[i].floor, P[j].floor);
 }
 
+static int same_extra(int i, int j, int k)
+{
+    return P[i].extra[k][0] && ci_equal(P[i].extra[k], P[j].extra[k]);
+}
+
 static int auto_weight(int i, int j)
 {
     int w = 0;
     if (same_district(i, j)) w = W_DISTRICT;
     if ((same_branch(i, j) || same_floor(i, j)) && w < W_BRANCH_FLOOR) w = W_BRANCH_FLOOR;
     if (shared_club(i, j)) w = W_CLUB;
+    for (int k = 0; k < nf; k++)                 /* user-added fields */
+        if (same_extra(i, j, k) && F[k].weight > w) w = F[k].weight;
     return w;
 }
 
@@ -331,6 +356,57 @@ static int auto_link_person(int i)
     return made;
 }
 
+/* re-evaluate every auto edge (after a field weight changes or a field is deleted) */
+static void rebuild_auto(void)
+{
+    for (int i = 0; i < n; i++) auto_link_person(i);
+}
+
+/* remove field k: shift the field list and every person's values, then drop its auto edges */
+static void delete_field(int k)
+{
+    for (int i = 0; i < n; i++)
+    {
+        for (int m = k; m < nf - 1; m++) strcpy(P[i].extra[m], P[i].extra[m + 1]);
+        P[i].extra[nf - 1][0] = '\0';
+    }
+    for (int m = k; m < nf - 1; m++) F[m] = F[m + 1];
+    nf--;
+    rebuild_auto();
+}
+
+#define MSG_WEIGHT "Auto weight must be 0 to 100 (0 = no automatic edges)"
+
+static int is_builtin(const char* k)
+{
+    return ci_equal(k, "branch") || ci_equal(k, "floor") || ci_equal(k, "state") ||
+           ci_equal(k, "district") || ci_equal(k, "club");
+}
+
+/* add an extra field. returns NULL on success, otherwise the error text */
+static const char* add_field(const char* name_in, int w)
+{
+    char name[FIELD_LEN];
+    copy_field(name, name_in, FIELD_LEN);
+    if (!name[0])                                  return "Field name is required";
+    if (find_field(name) >= 0 || is_builtin(name)) return "A field with that name already exists";
+    if (nf >= MAX_FIELDS)                          return "At most 10 extra fields";
+    if (w < 0 || w > MAX_W)                        return MSG_WEIGHT;
+    copy_field(F[nf].name, name, FIELD_LEN);
+    F[nf++].weight = w;
+    return NULL;
+}
+
+/* change the auto weight of field k; its auto edges are recalculated */
+static const char* set_field_weight(int k, int w)
+{
+    if (k < 0 || k >= nf)   return "Unknown field";
+    if (w < 0 || w > MAX_W) return MSG_WEIGHT;
+    F[k].weight = w;
+    rebuild_auto();
+    return NULL;
+}
+
 /* reasons why two people "probably" know each other (for display) */
 static int reason_list(int i, int j, const char** out)
 {
@@ -340,6 +416,8 @@ static int reason_list(int i, int j, const char** out)
     if (P[i].state[0] && ci_equal(P[i].state, P[j].state))   out[c++] = "state";
     if (same_district(i, j))                                 out[c++] = "district";
     if (shared_club(i, j))                                   out[c++] = "club";
+    for (int k = 0; k < nf; k++)
+        if (same_extra(i, j, k))                             out[c++] = F[k].name;
     return c;
 }
 
@@ -496,6 +574,8 @@ static int person_matches(int i, const char* q)
     if (ci_contains(P[i].name, q) || ci_contains(P[i].branch, q) ||
         ci_contains(P[i].floor, q) || ci_contains(P[i].state, q) ||
         ci_contains(P[i].district, q)) return 1;
+    for (int k = 0; k < nf; k++)
+        if (ci_contains(P[i].extra[k], q)) return 1;
     for (int k = 0; k < P[i].nclubs; k++)
         if (ci_contains(P[i].club[k], q)) return 1;
     return 0;
@@ -504,7 +584,7 @@ static int person_matches(int i, const char* q)
 static int valid_key(const char* k)
 {
     return !strcmp(k, "branch") || !strcmp(k, "floor") || !strcmp(k, "state") ||
-           !strcmp(k, "district") || !strcmp(k, "club");
+           !strcmp(k, "district") || !strcmp(k, "club") || find_field(k) >= 0;
 }
 
 /* does person i belong to category key = value ? */
@@ -516,6 +596,8 @@ static int matches_param(int i, const char* key, const char* val)
     if (!strcmp(key, "state"))    return ci_equal(P[i].state, val);
     if (!strcmp(key, "district")) return ci_equal(P[i].district, val);
     if (!strcmp(key, "club"))     return has_club(&P[i], val);
+    int f = find_field(key);
+    if (f >= 0)                   return ci_equal(P[i].extra[f], val);
     return 0;
 }
 
@@ -530,12 +612,14 @@ static void save_data(void)
     snprintf(tmp, sizeof(tmp), "%s.tmp", datafile);
     FILE* f = fopen(tmp, "w");
     if (!f) return;
+    for (int k = 0; k < nf; k++) fprintf(f, "F|%s|%d\n", F[k].name, F[k].weight);
     for (int i = 0; i < n; i++)
     {
         fprintf(f, "P|%s|%s|%s|%s|%s|", P[i].name, P[i].branch, P[i].floor,
                 P[i].state, P[i].district);
         for (int k = 0; k < P[i].nclubs; k++)
             fprintf(f, "%s%s", k ? "," : "", P[i].club[k]);
+        for (int k = 0; k < nf; k++) fprintf(f, "|%s", P[i].extra[k]);
         fprintf(f, "\n");
     }
     for (int u = 0; u < n; u++)
@@ -552,12 +636,17 @@ static void load_data(void)
 {
     FILE* f = fopen(datafile, "r");
     if (!f) return;
-    char line[LINE_LEN], *tok[10];
+    char line[LINE_LEN], *tok[24];
     while (fgets(line, sizeof(line), f))
     {
         line[strcspn(line, "\r\n")] = '\0';
-        int nt = split_bar(line, tok, 10);
-        if (tok[0][0] == 'P' && nt >= 7)
+        int nt = split_bar(line, tok, 24);
+        if (tok[0][0] == 'F' && nt >= 3 && nf < MAX_FIELDS)
+        {
+            copy_field(F[nf].name, tok[1], FIELD_LEN);
+            F[nf++].weight = atoi(tok[2]);
+        }
+        else if (tok[0][0] == 'P' && nt >= 7)
         {
             int i = create_person(tok[1]);
             copy_field(P[i].branch, tok[2], FIELD_LEN);
@@ -565,6 +654,7 @@ static void load_data(void)
             copy_field(P[i].state, tok[4], FIELD_LEN);
             copy_field(P[i].district, tok[5], FIELD_LEN);
             set_clubs(&P[i], tok[6]);
+            for (int k = 0; k < nf && 7 + k < nt; k++) copy_field(P[i].extra[k], tok[7 + k], FIELD_LEN);
         }
         else if (tok[0][0] == 'E' && nt >= 5)
         {
@@ -659,6 +749,8 @@ static void print_person_line(int i)
            P[i].name, dash(P[i].branch), dash(P[i].floor), dash(P[i].state), dash(P[i].district));
     if (P[i].nclubs == 0) printf("-");
     for (int k = 0; k < P[i].nclubs; k++) printf("%s%s", k ? ", " : "", P[i].club[k]);
+    for (int k = 0; k < nf; k++)
+        if (P[i].extra[k][0]) printf(" | %s %s", F[k].name, P[i].extra[k]);
     printf("]");
 }
 
@@ -676,6 +768,13 @@ static void prompt_details(int i)
     if (buf[0]) copy_field(P[i].district, buf, FIELD_LEN);
     read_line("  Clubs, comma separated, max 5 (Enter to skip): ", buf, sizeof(buf));
     if (buf[0]) set_clubs(&P[i], buf);
+    for (int k = 0; k < nf; k++)                    /* user-added fields */
+    {
+        char q[160];
+        snprintf(q, sizeof(q), "  %.60s (auto edge %d, Enter to skip): ", F[k].name, F[k].weight);
+        read_line(q, buf, sizeof(buf));
+        if (buf[0]) copy_field(P[i].extra[k], buf, FIELD_LEN);
+    }
 
     int made = auto_link_person(i);
     if (made)
@@ -826,7 +925,7 @@ static void cli_connections(void)
     cnt = 0;
     for (int i = 0; i < n; i++)
     {
-        const char* why[5];
+        const char* why[5 + MAX_FIELDS];
         if (i == s || find_edge(G[s], i) != NULL) continue;
         int c = reason_list(s, i, why);
         if (c)
@@ -879,12 +978,14 @@ static void cli_filter(void)
 {
     static const char* keys[] = {"branch", "floor", "state", "district", "club"};
     int t;
-    printf("Parameter:  1. Branch  2. Floor  3. State  4. District  5. Club\n");
-    if (!read_int("Choice: ", &t) || t < 1 || t > 5) { printf("Invalid choice.\n"); return; }
+    printf("Parameter:  1. Branch  2. Floor  3. State  4. District  5. Club");
+    for (int k = 0; k < nf; k++) printf("  %d. %s", 6 + k, F[k].name);
+    printf("\n");
+    if (!read_int("Choice: ", &t) || t < 1 || t > 5 + nf) { printf("Invalid choice.\n"); return; }
     char val[FIELD_LEN];
     read_line("Value: ", val, sizeof(val));
     trim(val);
-    const char* key = keys[t - 1];
+    const char* key = (t <= 5) ? keys[t - 1] : F[t - 6].name;
 
     int count = 0;
     printf("\nPeople with %s = %s:\n", key, val);
@@ -938,6 +1039,44 @@ static void cli_prngraph(void)
     printf("(* = automatic edge)\n");
 }
 
+/* 10. Extra fields: add / set auto weight / delete */
+static void cli_fields(void)
+{
+    for (;;)
+    {
+        int t, k, w = 0;
+        const char* err;
+        printf("\nExtra fields (people sharing a value get an auto edge; weight 0 = no edge):\n");
+        if (nf == 0) printf("  (none yet)\n");
+        for (k = 0; k < nf; k++) printf("  %d. %s   auto weight %d\n", k + 1, F[k].name, F[k].weight);
+        printf(" 1. Add field   2. Set auto weight   3. Delete field   0. Back\n");
+        if (!read_int("Choice: ", &t) || t == 0) return;
+        if (t == 1)
+        {
+            char name[FIELD_LEN];
+            read_line("Field name: ", name, sizeof(name));
+            read_int("Auto edge weight 0-100 (Enter = 0, no edge): ", &w);
+            err = add_field(name, w);
+            if (err) printf("%s\n", err); else { save_data(); printf("Field added.\n"); }
+        }
+        else if (t == 2 || t == 3)
+        {
+            if (nf == 0)                                       { printf("No fields yet.\n"); continue; }
+            if (!read_int("Field number: ", &k) || k < 1 || k > nf) { printf("Invalid field.\n"); continue; }
+            k--;
+            if (t == 2)
+            {
+                read_int("New auto weight 0-100 (Enter = 0): ", &w);
+                err = set_field_weight(k, w);
+                if (err) printf("%s\n", err); else { save_data(); printf("Weight set; auto edges recalculated.\n"); }
+            }
+            else if (ask_yes_no("Delete this field, its values and its auto edges? (y/n): "))
+            { delete_field(k); save_data(); printf("Field deleted.\n"); }
+        }
+        else printf("Invalid choice.\n");
+    }
+}
+
 static void cli_menu(void)
 {
     int choice;
@@ -946,10 +1085,10 @@ static void cli_menu(void)
         printf("\n========== GOSSIP TRACKER ==========\n");
         printf(" 1. Add Person\n 2. Add Edge  (Name1 Name2 [strength])\n 3. Shortest-Path Tree\n");
         printf(" 4. View Connections\n 5. Top 10 Probable Sources\n 6. Filter by Parameter\n");
-        printf(" 7. Shortest Path Between Two People\n 8. Show Whole Graph\n 9. Load Sample Data\n 0. Exit\n");
+        printf(" 7. Shortest Path Between Two People\n 8. Show Whole Graph\n 9. Load Sample Data\n10. Manage Extra Fields\n 0. Exit\n");
         if (!read_int("Choice: ", &choice)) { if (feof(stdin)) break; printf("Invalid choice.\n"); continue; }
         if (choice == 0) break;
-        if (n == 0 && choice != 1 && choice != 2 && choice != 8 && choice != 9)
+        if (n == 0 && choice != 1 && choice != 2 && choice != 8 && choice != 9 && choice != 10)
         { printf("Graph is empty. Add people first (or option 9).\n"); continue; }
         switch (choice)
         {
@@ -962,6 +1101,7 @@ static void cli_menu(void)
             case 7: cli_path_between(); break;
             case 8: cli_prngraph();     break;
             case 9: load_sample(); printf("Sample data loaded.\n"); break;
+            case 10: cli_fields();      break;
             default: printf("Invalid choice.\n");
         }
     }
@@ -1011,6 +1151,9 @@ static void jperson(int i, int with_degree)
     printf(",\"clubs\":[");
     for (int k = 0; k < P[i].nclubs; k++) { if (k) putchar(','); jstr(P[i].club[k]); }
     putchar(']');
+    printf(",\"extra\":[");
+    for (int k = 0; k < nf; k++) { if (k) putchar(','); jstr(P[i].extra[k]); }
+    putchar(']');
     if (with_degree) printf(",\"degree\":%d", degree(i));
     putchar('}');
 }
@@ -1036,10 +1179,24 @@ static int arg_id(const char* s)
     return (int)v;
 }
 
+static void jfields(void)
+{
+    printf("\"fields\":[");
+    for (int k = 0; k < nf; k++)
+    {
+        printf("%s{\"name\":", k ? "," : "");
+        jstr(F[k].name);
+        printf(",\"weight\":%d}", F[k].weight);
+    }
+    putchar(']');
+}
+
 /* GRAPH : everything (used to draw the graph) */
 static void api_graph(void)
 {
-    printf("{\"ok\":true,\"people\":[");
+    printf("{\"ok\":true,");
+    jfields();
+    printf(",\"people\":[");
     for (int i = 0; i < n; i++) { if (i) putchar(','); jperson(i, 1); }
     printf("],\"edges\":[");
     int first = 1;
@@ -1117,9 +1274,61 @@ static void api_save_person(char** a)
     if (!merge || A(5)[0]) copy_field(P[id].district, A(5), FIELD_LEN);
     if (!merge || A(6)[0]) set_clubs(&P[id], A(6));
 
+    for (int k = 0; k < nf; k++)
+        if (!merge || A(7 + k)[0]) copy_field(P[id].extra[k], A(7 + k), FIELD_LEN);
+
     int made = auto_link_person(id);
     save_data();
     printf("{\"ok\":true,\"id\":%d,\"created\":%d,\"auto\":%d}\n", id, created, made);
+}
+
+/* ADD_FIELD|name|weight  (weight empty = 0 = no automatic edges) */
+static int weight_arg(const char* s, int* w)
+{
+    char* e;
+    if (!s[0]) { *w = 0; return 1; }
+    long x = strtol(s, &e, 10);
+    if (*e != '\0' || x < 0 || x > MAX_W) return 0;
+    *w = (int)x;
+    return 1;
+}
+
+static int field_arg(const char* s)
+{
+    char* e;
+    long v = s[0] ? strtol(s, &e, 10) : -1;
+    return (s[0] && *e == '\0' && v >= 0 && v < nf) ? (int)v : -1;
+}
+
+static void api_add_field(char** a)
+{
+    int w;
+    if (!weight_arg(A(1), &w)) { jerr(MSG_WEIGHT); return; }
+    const char* err = add_field(A(0), w);
+    if (err) { jerr(err); return; }
+    save_data();
+    printf("{\"ok\":true}\n");
+}
+
+/* SET_WEIGHT|fieldIndex|weight : change the auto weight, auto edges are recalculated */
+static void api_set_weight(char** a)
+{
+    int k = field_arg(A(0)), w;
+    if (k < 0)                       { jerr("Unknown field"); return; }
+    if (!weight_arg(A(1), &w))       { jerr(MSG_WEIGHT); return; }
+    set_field_weight(k, w);
+    save_data();
+    printf("{\"ok\":true}\n");
+}
+
+/* DELETE_FIELD|fieldIndex */
+static void api_delete_field(char** a)
+{
+    int k = field_arg(A(0));
+    if (k < 0) { jerr("Unknown field"); return; }
+    delete_field(k);
+    save_data();
+    printf("{\"ok\":true}\n");
 }
 
 /* DELETE_PERSON|id */
@@ -1222,7 +1431,7 @@ static void api_connections(char** a)
     first = 1;
     for (int i = 0; i < n; i++)
     {
-        const char* why[5];
+        const char* why[5 + MAX_FIELDS];
         if (i == s || find_edge(G[s], i) != NULL) continue;
         int c = reason_list(s, i, why);
         if (!c) continue;
@@ -1355,6 +1564,9 @@ static void api_loop(void)
         else if (!strcmp(cmd, "TOP"))           api_top(a);
         else if (!strcmp(cmd, "PATH"))          api_path(a);
         else if (!strcmp(cmd, "FILTER"))        api_filter(a);
+        else if (!strcmp(cmd, "ADD_FIELD"))     api_add_field(a);
+        else if (!strcmp(cmd, "SET_WEIGHT"))    api_set_weight(a);
+        else if (!strcmp(cmd, "DELETE_FIELD"))  api_delete_field(a);
         else if (!strcmp(cmd, "SAMPLE"))        { load_sample(); printf("{\"ok\":true}\n"); }
         else                                    jerr("Unknown command");
         fflush(stdout);
