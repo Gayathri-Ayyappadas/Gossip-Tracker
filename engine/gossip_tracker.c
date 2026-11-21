@@ -287,7 +287,7 @@ static void delete_person(int d)
 /* ===================================================================
  *  4. automatic connections  (done when a person is saved)
  *     same district -> 1 | same branch or floor -> 10 | same club -> 20
- *     State never creates an edge.  The strongest reason wins.
+ *     State never creates an edge.  Every shared reason adds up (capped at 100).
  * =================================================================== */
 static int same_district(int i, int j)
 {
@@ -321,13 +321,14 @@ static int same_extra(int i, int j, int k)
 
 static int auto_weight(int i, int j)
 {
-    int w = 0;
-    if (same_district(i, j)) w = W_DISTRICT;
-    if ((same_branch(i, j) || same_floor(i, j)) && w < W_BRANCH_FLOOR) w = W_BRANCH_FLOOR;
-    if (shared_club(i, j)) w = W_CLUB;
+    int w = 0;                                   /* every shared reason piles up */
+    if (same_district(i, j)) w += W_DISTRICT;
+    if (same_branch(i, j))   w += W_BRANCH_FLOOR;
+    if (same_floor(i, j))    w += W_BRANCH_FLOOR;
+    if (shared_club(i, j))   w += W_CLUB;
     for (int k = 0; k < nf; k++)                 /* user-added fields */
-        if (same_extra(i, j, k) && F[k].weight > w) w = F[k].weight;
-    return w;
+        if (same_extra(i, j, k)) w += F[k].weight;
+    return w > MAX_W ? MAX_W : w;                /* stay on the 1..100 scale */
 }
 
 /* Re-evaluate person i against everybody else.

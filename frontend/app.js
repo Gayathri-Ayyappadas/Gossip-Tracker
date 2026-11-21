@@ -106,7 +106,7 @@ pages.filter=async m=>{m.append(E('h2','','Filter by parameter'));const bx=E('di
  b.onclick=async()=>{out.innerHTML='';try{const r=await api('FILTER',k.value,v.value);if(!r.people.length){out.append(E('p','info','Nobody matches.'));return}
   const box=E('div','vis');out.append(E('p','info',`${r.people.length} people match`),box,E('div','card',r.people.map(p=>chip(p.id)).join('')));drawGraph(box,r.people,r.edges,{})}catch(e){toast(e.message,1)}}};
 
-pages.fields=async m=>{m.append(E('h2','','Extra fields <small>(people with the same value get an auto edge)</small>'));
+pages.fields=async m=>{m.append(E('h2','','Extra fields <small>(each shared value adds its weight to the auto edge, max 100)</small>'));
  const add=E('div','card bar-row','<label>New field name<input class=fn placeholder="e.g. Hostel"></label><label>Auto edge weight 0-100 (0 = no edge)<input class=fw type=number min=0 max=100 value=10></label>'),b=E('button','btn','Add field'),list=E('div','card','<h3>Your fields</h3>');add.append(b);
  const run=(fn,msg)=>async()=>{try{await fn();toast(msg);go('fields')}catch(e){toast(e.message,1)}};
  b.onclick=run(()=>api('ADD_FIELD',add.querySelector('.fn').value,add.querySelector('.fw').value),'Field added');

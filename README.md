@@ -1,15 +1,21 @@
 # Gossip Tracker
 All logic (graph, BFS, Dijkstra, auto-connections, filters) is in **engine/gossip_tracker.c**.
-`server.py` only compiles/starts that engine and serves the web page in `frontend/`.
+`server.py` starts that engine and serves the web page in `frontend/`.
+Your data is saved automatically after every change in `%APPDATA%\GossipTracker\data.txt` (Windows) or `~/.gossip-tracker/data.txt`.
 
-## Run on Windows (first time)
-1. Install **Python 3** from python.org (tick *Add Python to PATH*).
-2. Install a C compiler (gcc): open PowerShell and run  
-   `winget install BrechtSanders.WinLibs.POSIX.UCRT`  
-   then close and reopen the window. (Or install MSYS2 / MinGW-w64 and add its `bin` folder to PATH.)
-3. Double-click **run.bat** (or run `python server.py` in this folder).
-4. Your browser opens http://localhost:8000. Press **Ctrl+C** in the window to stop.
-5. On an empty graph, click **Load sample data** to try it.
+## Extra fields
+Sidebar -> **Fields**: add a field with an auto-edge weight (people sharing the same value get an edge of that weight; 0 = none; weights from all shared reasons add up, max 100), change its weight, or delete it. New fields appear in the person forms, vertex list and Filter. The same options exist in the C terminal menu (**10. Manage Extra Fields**): `gcc -O2 -o gossip engine/gossip_tracker.c && ./gossip`.
 
-Linux/macOS: `python3 server.py`. Terminal-only mode: `gcc -O2 -o gossip engine/gossip_tracker.c && ./gossip`.
+## Get the Windows app (no Python or gcc needed)
+1. Put this folder on GitHub (see below).
+2. Repo page -> **Actions** tab -> **Build Windows app** -> **Run workflow**. Wait ~2 minutes.
+3. Open the finished run -> **Artifacts** -> download **GossipTracker-windows**, unzip -> `GossipTracker.exe`.
+   (Or tag a release `v1.0`: the exe appears under **Releases**.)
+4. Double-click `GossipTracker.exe`. If Windows says "protected your PC": **More info -> Run anyway** (the app is unsigned).
+5. A black window opens and your browser shows http://localhost:8000. Close the black window to stop. Data stays saved.
+Put the exe anywhere (Desktop, Documents); right-click -> Send to -> Desktop for a shortcut.
+
+## Run from source (needs Python 3 and gcc)
+`python server.py`   (Windows alternative: `py server.py`)
+
 
