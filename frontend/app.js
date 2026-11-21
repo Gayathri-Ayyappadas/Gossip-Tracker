@@ -122,20 +122,21 @@ pages.tree=(m,pre)=>ask(m,'Shortest-path tree'+ds('Dijkstra with dist[] / parent
  if(d.unreachable.length)out.append(E('p','info','Not reachable: '+d.unreachable.map(chip).join('')))},pre,1);
 pages.top=(m,pre)=>ask(m,'Top 10 probable sources'+ds('graph = array of linked adjacency lists · Dijkstra with dist[] / parent[] / visited[] arrays (manual edges first) · repeated selection over dist[] for the top 10 · path rebuilt into an array'),['Person'],async([id],out)=>{const r=await api('TOP',id,optStr());
  out.append(E('div','card',r.sources.length?r.sources.map((s,i)=>`<div class=row><b>#${i+1}</b> ${chip(s.id)} <span class=pbar><i style="width:${s.prob}%"></i></span> <b>${s.prob}%</b> <small>cost ${s.route.cost} · ${s.route.hops} hop(s) · strength ${s.route.strength}</small> ${s.confirmed?'':unc}<br>${chain(s.route.path,s.route.weights,s.route.manual)}${why(s.route)}${s.alt?`<br><small>Shorter auto-path (unconfirmed): cost ${s.alt.cost} · ${s.alt.hops} hop(s)</small><br>${chain(s.alt.path,s.alt.weights,s.alt.manual)}${why(s.alt)}`:''}</div>`).join('')+'<p class=info>Solid arrow = manual (confirmed) edge · dashed ┄ = auto edge (unconfirmed). Manual routes are always preferred.</p>':'No one is connected to this person yet.'))},pre,1);
-pages.review=async m=>{m.append(E('h2','','Review edges <small>(confirm or weigh edges one by one — loops until you press Stop)</small>'+ds('edge list shuffled (Fisher–Yates) into an array used as a queue · skipped edges re-queued · confirm / weigh = adjacency-list edge update (manual) · delete = unlink from both lists')));
- const st={c:0,d:0,s:0},sel=E('select','','<option value=auto>Auto edges only (unconfirmed)<option value=any>Random edges (auto + manual)'),top=E('div','card bar-row'),stage=E('div'),start=E('button','btn','▶ Start reviewing');
+pages.review=async m=>{m.append(E('h2','','Review edges <small>(confirm or weigh edges one by one — loops until you press Stop)</small>'+ds('edge list split into auto / manual, each shuffled (Fisher–Yates) into one array used as a queue (auto edges popped first) · skipped edges re-queued · confirm / weigh = adjacency-list edge update (manual) · delete = unlink from both lists')));
+ const st={c:0,d:0,s:0},sel=E('select','','<option value=seq>Auto edges first, then manual edges<option value=auto>Auto edges only (unconfirmed)<option value=any>Random edges (auto + manual mixed)'),top=E('div','card bar-row'),stage=E('div'),start=E('button','btn','▶ Start reviewing');
  top.append(E('label','','Review').appendChild(sel).parentNode,start);m.append(top,stage);
  let pool=[],skipped=[],run=false;
  const shuf=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a},
- fill=async()=>{await load();const es=(await api('EDGES','')).edges;pool=shuf(es.filter(e=>sel.value=='any'||!e.manual))},
+ order=es=>sel.value=='seq'?[...shuf(es.filter(e=>e.manual)),...shuf(es.filter(e=>!e.manual))]:shuf(es),
+ fill=async()=>{await load();const es=(await api('EDGES','')).edges;pool=order(sel.value=='auto'?es.filter(e=>!e.manual):es)},
  det=p=>`<div class=info><b>${esc(p.name)}</b> ${p.flag==1?'🚩':p.flag==2?'✅':''}<br>${esc(p.branch||'-')} · ${esc(p.floor||'-')} · ${esc(p.district||'-')} ${esc(p.state||'')}<br>Clubs: ${esc((p.clubs||[]).join(', ')||'-')}${fields.map((f,i)=>p.extra[i]?`<br>${esc(f.name)}: ${esc(p.extra[i])}`:'').join('')}</div>`,
  end=msg=>{run=false;stage.innerHTML='';stage.append(E('div','card',`<h3>${msg}</h3>Confirmed / weighed: <b>${st.c}</b> · Deleted: <b>${st.d}</b> · Skipped: <b>${st.s}</b>`))},
  show=async()=>{if(!run)return;stage.innerHTML='';
-  if(!pool.length&&skipped.length){pool=shuf(skipped);skipped=[]}
-  if(!pool.length&&sel.value=='any')await fill();
+  if(!pool.length&&skipped.length){pool=order(skipped);skipped=[]}
+  if(!pool.length&&sel.value!='auto')await fill();
   if(!pool.length)return end(sel.value=='auto'?'🎉 No unconfirmed auto edges left':'No edges to review');
   const e=pool.pop(),r=await api('EDGE_WHY',e.u,e.v),a=byId[e.u],b=byId[e.v],w=E('input');w.type='number';w.min=1;w.max=100;w.value=r.w;w.style.maxWidth='110px';
-  const c=E('div','card',`<h3>${r.manual?'Manual edge':'Auto edge <small>(unconfirmed)</small>'} · strength ${r.w}</h3>`),two=E('div','two');two.innerHTML=det(a)+det(b);c.append(two);
+  const c=E('div','card',`<h3>${r.manual?'Manual edge':'Auto edge <small>(unconfirmed)</small>'} · strength ${r.w} <small>· ${pool.length+1} left in this round</small></h3>`),two=E('div','two');two.innerHTML=det(a)+det(b);c.append(two);
   if(!r.manual)c.append(E('div','info','<b>Auto because:</b> '+(r.why.map(t=>`<span class=tag>${esc(t)}</span>`).join('')||'(no reason found)')));
   const wl=E('label','','Strength 1-100 (change to weigh it)'),ok=E('button','btn',r.manual?'✅ Save':'✅ Confirm'),sk=E('button','','⏭ Skip'),del=E('button','','🗑 Delete edge'),stp=E('button','','⏹ Stop');wl.append(w);
   const act=f=>async()=>{try{await f();show()}catch(x){toast(x.message,1)}};
@@ -145,9 +146,9 @@ pages.review=async m=>{m.append(E('h2','','Review edges <small>(confirm or weigh
   stp.onclick=()=>end('Stopped');
   c.append(wl,E('p'),ok,sk,del,stp);stage.append(c)};
  start.onclick=async()=>{st.c=st.d=st.s=0;skipped=[];await fill();run=true;show()}};
-pages.suspects=async m=>{m.append(E('h2','','Primary suspects <small>(most Suspect-flagged direct connections · top 10)</small>'+ds('array of linked adjacency lists scanned once, counting flagged neighbours into count[] / strength[] arrays · repeated max-selection over count[] for the top 10')));
+pages.suspects=async m=>{m.append(E('h2','','Primary suspects <small>(flagged by you first, then most flagged connections · top 10)</small>'+ds('array of linked adjacency lists scanned once, counting flagged neighbours into count[] / strength[] arrays · repeated max-selection over count[] for the top 10')));
  const out=E('div'),run=async()=>{out.innerHTML='';const r=await api('SUSPECTS',optStr());
-  out.append(E('div','card',r.suspects.length?r.suspects.map((s,i)=>`<div class=row><b>#${i+1}</b> ${chip(s.id)} <b>${s.flagged}</b> flagged of ${s.degree} connection(s) · strength ${s.strength}<br>${s.with.map(w=>chip(w.id)+`<small>${w.manual?'':'┄'}${w.w}</small> `).join('')}</div>`).join('')+'<p class=info>Ranked by how many direct connections are flagged 🚩 Suspect (ties: stronger connections first). ✅ Safe people are left out. Dashed ┄ = auto edge.</p>':'Nobody is connected to a flagged suspect yet — flag some people 🚩 in the Vertices list first.'))};
+  out.append(E('div','card',r.suspects.length?r.suspects.map((s,i)=>`<div class=row><b>#${i+1}</b> ${chip(s.id)} ${s.self?'<span class=tag>flagged by you</span>':''} <b>${s.flagged}</b> flagged of ${s.degree} connection(s) <small>(${s.manual} manual · ${s.auto} auto)</small> · strength ${s.strength}<br>${s.with.map(w=>chip(w.id)+`<small>${w.manual?'':'┄'}${w.w}</small> `).join('')}</div>`).join('')+'<p class=info>Order: people you flagged 🚩 first → most flagged connections over manual edges → most over auto edges (least priority) → stronger connections. ✅ Safe people are left out. Dashed ┄ = auto edge.</p>':'No suspects yet — flag some people 🚩 in the Vertices list first.'))};
  m.append(optBar(run,1),out);await run()};
 pages.path=m=>{const bv=new Set(),be=[];let go2;
  const ex=()=>optStr()+(bv.size?';banv:'+[...bv].join(','):'')+(be.length?';bane:'+be.map(e=>e.join('-')).join(','):''),

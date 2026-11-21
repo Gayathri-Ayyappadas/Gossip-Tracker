@@ -1874,34 +1874,52 @@ static void api_gang_save(char** a)
     printf("{\"ok\":true,\"created\":%d,\"updated\":%d}\n", created, updated);
 }
 
-/* SUSPECTS|opts : the TOP_K people with the most Suspect-flagged DIRECT connections.
- * Safe people are left out.  Tie-break: total strength of those connections.
- * opts (manual / minw) decide which edges count. */
+/* SUSPECTS|opts : the TOP_K primary suspects. Order of priority:
+ *   1. people YOU flagged as Suspect
+ *   2. most Suspect-flagged direct connections over MANUAL edges
+ *   3. most Suspect-flagged direct connections over AUTO edges (least priority)
+ *   4. total strength of those connections
+ * Safe people are left out.  opts (manual / minw) decide which edges count. */
 static void api_suspects(char** a)
 {
     Opts o;
     parse_opts(A(0), &o, -1, -1);
     o.susp_only = 0;                              /* neighbours are counted, never filtered out */
-    int* cnt = (int*)calloc(n + 1, sizeof(int));
+    int* mc = (int*)calloc(n + 1, sizeof(int));   /* flagged neighbours over manual edges */
+    int* ac = (int*)calloc(n + 1, sizeof(int));   /* flagged neighbours over auto edges   */
     int* sum = (int*)calloc(n + 1, sizeof(int));
     int* picked = (int*)calloc(n + 1, sizeof(int));
     for (int u = 0; u < n; u++)
         for (Node* t = G[u]; t != NULL; t = t->next)
-            if (P[t->nbr].flag == FLAG_SUSPECT && opt_edge_ok(&o, u, t)) { cnt[u]++; sum[u] += t->time; }
+            if (P[t->nbr].flag == FLAG_SUSPECT && opt_edge_ok(&o, u, t))
+            {
+                if (t->manual) mc[u]++; else ac[u]++;
+                sum[u] += t->time;
+            }
 
     printf("{\"ok\":true,\"suspects\":[");
     for (int k = 0, first = 1; k < TOP_K; k++)
     {
         int best = -1;
         for (int i = 0; i < n; i++)
-            if (!picked[i] && cnt[i] > 0 && P[i].flag != FLAG_SAFE &&
-                (best == -1 || cnt[i] > cnt[best] || (cnt[i] == cnt[best] && sum[i] > sum[best])))
-                best = i;
+        {
+            if (picked[i] || P[i].flag == FLAG_SAFE) continue;
+            if (P[i].flag != FLAG_SUSPECT && mc[i] + ac[i] == 0) continue;
+            if (best == -1) { best = i; continue; }
+            int si = P[i].flag == FLAG_SUSPECT, sb = P[best].flag == FLAG_SUSPECT;
+            int better;
+            if (si != sb)               better = si > sb;
+            else if (mc[i] != mc[best]) better = mc[i] > mc[best];
+            else if (ac[i] != ac[best]) better = ac[i] > ac[best];
+            else                        better = sum[i] > sum[best];
+            if (better) best = i;
+        }
         if (best == -1) break;
         picked[best] = 1;
         if (!first) putchar(',');
         first = 0;
-        printf("{\"id\":%d,\"flagged\":%d,\"degree\":%d,\"strength\":%d,\"with\":[", best, cnt[best], degree(best), sum[best]);
+        printf("{\"id\":%d,\"self\":%d,\"flagged\":%d,\"manual\":%d,\"auto\":%d,\"degree\":%d,\"strength\":%d,\"with\":[",
+               best, P[best].flag == FLAG_SUSPECT, mc[best] + ac[best], mc[best], ac[best], degree(best), sum[best]);
         int f2 = 1;
         for (Node* t = G[best]; t != NULL; t = t->next)
             if (P[t->nbr].flag == FLAG_SUSPECT && opt_edge_ok(&o, best, t))
@@ -1913,7 +1931,7 @@ static void api_suspects(char** a)
         printf("]}");
     }
     printf("]}\n");
-    free(cnt); free(sum); free(picked); free(o.banv);
+    free(mc); free(ac); free(sum); free(picked); free(o.banv);
 }
 
 /* EDGE_WHY|idA|idB : strength, type and (for an auto edge) the reasons behind it */

@@ -11,10 +11,10 @@ Vertices list -> 🚩 / ✅ buttons toggle the flag in one click. Add/Edit perso
 Path / Tree / Top 10 have: **Min edge strength**, **Ignore auto edges**, **Suspects only**. On the Path page, ✕ (avoid person) and ✂ (avoid connection) give the next-best route, **Suggest another path** removes the weakest connection of the path shown, **Reset removals** restores everything. Removals are temporary.
 
 ## Primary suspects
-Sidebar -> **Primary Suspects**: the 10 people (or fewer) with the most 🚩 Suspect-flagged direct connections, strongest connections break ties. Safe people are left out. Auto-paths list what makes each auto edge auto (branch, floor, club, district or a custom field).
+Sidebar -> **Primary Suspects** (top 10, or fewer): people you flagged 🚩 come first, then the most flagged direct connections over manual edges, then over auto edges (least priority), then stronger connections. Safe people are left out. Auto-paths list what makes each auto edge auto.
 
 ## Review edges
-Sidebar -> **Review Edges**: pick *Auto edges only* or *Random edges*, press **Start reviewing**. Each card shows both people and, for auto edges, why the edge exists. **Confirm / Save** makes it a manual edge at the strength you type, **Skip** brings it back later, **Delete edge** removes it, **Stop** ends the loop and shows a summary.
+Sidebar -> **Review Edges**: pick *Auto edges first, then manual* (default), *Auto edges only* or *Random edges*, press **Start reviewing**. Each card shows both people and, for auto edges, why the edge exists. **Confirm / Save** makes it a manual edge at the strength you type, **Skip** brings it back later, **Delete edge** removes it, **Stop** ends the loop and shows a summary.
 
 ## Gangs
 Sidebar -> **Gangs** lists your gangs. **New gang**: name it, fill in a member, press **Add to gang**, repeat, then **Finish** connects every member to every other member (strength blank = 50). On a gang, **Add members** connects each new member to everyone already in it. Changing a gang's strength in **Add members** updates every edge inside the gang. Deleting a gang keeps its edges. Gangs are saved in the data file.
