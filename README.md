@@ -13,5 +13,3 @@ All logic (graph, BFS, Dijkstra, auto-connections, filters) is in **engine/gossi
 
 Linux/macOS: `python3 server.py`. Terminal-only mode: `gcc -O2 -o gossip engine/gossip_tracker.c && ./gossip`.
 
-## Upload to GitHub
-Create a repository, then upload this whole folder (keep the `engine/` and `frontend/` folders). `data.txt` (your saved data) is created on first save.
