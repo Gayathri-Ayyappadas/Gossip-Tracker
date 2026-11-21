@@ -515,8 +515,9 @@ static int min_distance(int* dist, int* visited, int nn)
     return minidx;
 }
 
-/* Dijkstra (Q2).  edge cost = COST_BASE - strength, parent[] kept */
-static void dijkstra(int s, int* dist, int* parent)
+/* Dijkstra (Q2).  edge cost = COST_BASE - strength, parent[] kept.
+ * only_manual = 1 -> auto (unconfirmed) edges are ignored                */
+static void dijkstra_mode(int s, int* dist, int* parent, int only_manual)
 {
     int* visited = (int*)calloc(n, sizeof(int));
     for (int i = 0; i < n; i++) { dist[i] = INF; parent[i] = -1; }
@@ -533,6 +534,7 @@ static void dijkstra(int s, int* dist, int* parent)
         {
             int v = temp->nbr;
             int w = COST_BASE - temp->time;
+            if (only_manual && !temp->manual) { temp = temp->next; continue; }
             if (visited[v] == 0 && dist[v] > dist[u] + w)
             {
                 dist[v] = dist[u] + w;
@@ -543,6 +545,8 @@ static void dijkstra(int s, int* dist, int* parent)
     }
     free(visited);
 }
+
+static void dijkstra(int s, int* dist, int* parent) { dijkstra_mode(s, dist, parent, 0); }
 
 /* Print_path (Q1): recursive */
 static void print_path(int* parent, int i)
@@ -1410,31 +1414,63 @@ static void api_delete_edge(char** a)
     printf("{\"ok\":true}\n");
 }
 
-/* TREE|id : Dijkstra from the person, parent[] gives the shortest-path tree */
+/* Manual edges are confirmed friendships, auto edges are only guesses.
+ * Every route search therefore runs twice: manual edges only (preferred), and all edges.
+ * A person is reached through auto edges only when no manual route exists. */
+
+/* one route as JSON: path, strength of each edge, manual flag of each edge, cost, hops, strength */
+static void jroute(const int* parent, const int* dist, int t, int* path)
+{
+    int hops = path_hops((int*)parent, t), len = path_array((int*)parent, t, path);
+    printf("{\"path\":");
+    jarray(path, len);
+    printf(",\"weights\":[");
+    for (int k = 0; k + 1 < len; k++)
+    {
+        Node* e = find_edge(G[path[k]], path[k + 1]);
+        printf("%s%d", k ? "," : "", e ? e->time : 0);
+    }
+    printf("],\"manual\":[");
+    for (int k = 0; k + 1 < len; k++)
+    {
+        Node* e = find_edge(G[path[k]], path[k + 1]);
+        printf("%s%d", k ? "," : "", e ? e->manual : 0);
+    }
+    printf("],\"cost\":%d,\"hops\":%d,\"strength\":%d}", dist[t], hops, hops * COST_BASE - dist[t]);
+}
+
+/* TREE|id : Dijkstra from the person (manual edges first), parent[] gives the shortest-path tree.
+ * "confirmed":0 = this person is only reachable through auto edges */
 static void api_tree(char** a)
 {
     int s = arg_id(A(0));
     if (s < 0) { jerr("Unknown person"); return; }
-    int* dist = (int*)malloc(n * sizeof(int));
-    int* parent = (int*)malloc(n * sizeof(int));
-    dijkstra(s, dist, parent);
+    int* dm = (int*)malloc(n * sizeof(int));
+    int* pm = (int*)malloc(n * sizeof(int));
+    int* df = (int*)malloc(n * sizeof(int));
+    int* pf = (int*)malloc(n * sizeof(int));
+    dijkstra_mode(s, dm, pm, 1);
+    dijkstra_mode(s, df, pf, 0);
 
     printf("{\"ok\":true,\"root\":%d,\"nodes\":[", s);
     int first = 1;
     for (int i = 0; i < n; i++)
     {
-        if (dist[i] == INF) continue;
-        Node* e = (parent[i] >= 0) ? find_edge(G[parent[i]], i) : NULL;
+        if (df[i] == INF) continue;
+        int conf = dm[i] < INF;
+        int par = conf ? pm[i] : pf[i];
+        Node* e = (par >= 0) ? find_edge(G[par], i) : NULL;
         if (!first) putchar(',');
         first = 0;
-        printf("{\"id\":%d,\"parent\":%d,\"w\":%d,\"cost\":%d}", i, parent[i], e ? e->time : 0, dist[i]);
+        printf("{\"id\":%d,\"parent\":%d,\"w\":%d,\"cost\":%d,\"manual\":%d,\"confirmed\":%d}",
+               i, par, e ? e->time : 0, conf ? dm[i] : df[i], e ? e->manual : 1, conf);
     }
     printf("],\"unreachable\":[");
     first = 1;
     for (int i = 0; i < n; i++)
-        if (dist[i] == INF) { if (!first) putchar(','); first = 0; printf("%d", i); }
+        if (df[i] == INF) { if (!first) putchar(','); first = 0; printf("%d", i); }
     printf("]}\n");
-    free(dist); free(parent);
+    free(dm); free(pm); free(df); free(pf);
 }
 
 /* CONNECTIONS|id : direct, indirect (BFS paths) and probable connections */
@@ -1486,74 +1522,80 @@ static void api_connections(char** a)
 }
 
 /* TOP|id : up to TOP_K most probable sources (Dijkstra, cost = 200 - strength).
+ * Manual routes are preferred; a person with no manual route is listed through auto edges
+ * ("confirmed":0).  "alt" = a shorter route that uses auto edges, shown separately.
  * prob = share of 1/cost among the listed sources (adds up to 100 %)        */
 static void api_top(char** a)
 {
     int s = arg_id(A(0));
     if (s < 0) { jerr("Unknown person"); return; }
-    int* dist = (int*)malloc(n * sizeof(int));
-    int* parent = (int*)malloc(n * sizeof(int));
+    int* dm = (int*)malloc(n * sizeof(int));
+    int* pm = (int*)malloc(n * sizeof(int));
+    int* df = (int*)malloc(n * sizeof(int));
+    int* pf = (int*)malloc(n * sizeof(int));
+    int* cost = (int*)malloc(n * sizeof(int));
     int* picked = (int*)calloc(n, sizeof(int));
     int* path = (int*)malloc(n * sizeof(int));
     int pick[TOP_K], cnt = 0;
     double inv = 0;
-    dijkstra(s, dist, parent);
+    dijkstra_mode(s, dm, pm, 1);
+    dijkstra_mode(s, df, pf, 0);
+    for (int i = 0; i < n; i++) cost[i] = dm[i] < INF ? dm[i] : df[i];
 
     while (cnt < TOP_K)
     {
         int best = -1;
         for (int i = 0; i < n; i++)
-            if (i != s && !picked[i] && dist[i] < INF && (best == -1 || dist[i] < dist[best]))
+            if (i != s && !picked[i] && cost[i] < INF && (best == -1 || cost[i] < cost[best]))
                 best = i;
         if (best == -1) break;
         picked[best] = 1;
         pick[cnt++] = best;
-        inv += 1.0 / dist[best];
+        inv += 1.0 / cost[best];
     }
 
     printf("{\"ok\":true,\"id\":%d,\"sources\":[", s);
     for (int k = 0; k < cnt; k++)
     {
-        int i = pick[k];
-        int hops = path_hops(parent, i);
-        int len = path_array(parent, i, path);
+        int i = pick[k], conf = dm[i] < INF;
+        const int* par = conf ? pm : pf;
         if (k) putchar(',');
-        printf("{\"id\":%d,\"cost\":%d,\"hops\":%d,\"strength\":%d,\"prob\":%.1f,\"path\":",
-               i, dist[i], hops, hops * COST_BASE - dist[i], 100.0 * (1.0 / dist[i]) / inv);
-        jarray(path, len);
+        printf("{\"id\":%d,\"prob\":%.1f,\"confirmed\":%d,\"route\":", i, 100.0 * (1.0 / cost[i]) / inv, conf);
+        jroute(par, cost, i, path);
+        printf(",\"alt\":");
+        if (conf && df[i] < dm[i]) jroute(pf, df, i, path); else printf("null");
         putchar('}');
     }
     printf("]}\n");
-    free(dist); free(parent); free(picked); free(path);
+    free(dm); free(pm); free(df); free(pf); free(cost); free(picked); free(path);
 }
 
-/* PATH|idA|idB : strongest path between two people */
+/* PATH|idA|idB : strongest path between two people.
+ * "manual" = best route over manual edges only (confirmed).
+ * "auto"   = route that uses auto edges: shown when it is shorter, or when no manual route exists */
 static void api_path(char** a)
 {
     int s = arg_id(A(0)), t = arg_id(A(1));
     if (s < 0 || t < 0) { jerr("Unknown person"); return; }
     if (s == t) { jerr("Choose two different people"); return; }
-    int* dist = (int*)malloc(n * sizeof(int));
-    int* parent = (int*)malloc(n * sizeof(int));
+    int* dm = (int*)malloc(n * sizeof(int));
+    int* pm = (int*)malloc(n * sizeof(int));
+    int* df = (int*)malloc(n * sizeof(int));
+    int* pf = (int*)malloc(n * sizeof(int));
     int* path = (int*)malloc(n * sizeof(int));
-    dijkstra(s, dist, parent);
+    dijkstra_mode(s, dm, pm, 1);
+    dijkstra_mode(s, df, pf, 0);
 
-    if (dist[t] == INF) printf("{\"ok\":true,\"found\":false}\n");
+    if (df[t] == INF) printf("{\"ok\":true,\"found\":false}\n");
     else
     {
-        int hops = path_hops(parent, t);
-        int len = path_array(parent, t, path);
-        printf("{\"ok\":true,\"found\":true,\"path\":");
-        jarray(path, len);
-        printf(",\"weights\":[");
-        for (int k = 0; k + 1 < len; k++)
-        {
-            Node* e = find_edge(G[path[k]], path[k + 1]);
-            printf("%s%d", k ? "," : "", e ? e->time : 0);
-        }
-        printf("],\"cost\":%d,\"hops\":%d,\"strength\":%d}\n", dist[t], hops, hops * COST_BASE - dist[t]);
+        printf("{\"ok\":true,\"found\":true,\"manual\":");
+        if (dm[t] < INF) jroute(pm, dm, t, path); else printf("null");
+        printf(",\"auto\":");
+        if (dm[t] == INF || df[t] < dm[t]) jroute(pf, df, t, path); else printf("null");
+        printf("}\n");
     }
-    free(dist); free(parent); free(path);
+    free(dm); free(pm); free(df); free(pf); free(path);
 }
 
 /* FILTER|key|value : everybody in that category + the edges among them */

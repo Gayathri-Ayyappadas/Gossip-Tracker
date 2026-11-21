@@ -3,6 +3,9 @@ All logic (graph, BFS, Dijkstra, auto-connections, filters) is in **engine/gossi
 `server.py` starts that engine and serves the web page in `frontend/`.
 Your data is saved automatically after every change in `%APPDATA%\GossipTracker\data.txt` (Windows) or `~/.gossip-tracker/data.txt`.
 
+## Manual vs auto paths
+Path, Tree and Top 10 prefer routes made only of manual (confirmed) edges. A person with no manual route is reached through auto edges and marked *auto-path · unconfirmed* (dashed). If an auto edge gives a shorter route than the manual one, it is shown separately as the unconfirmed alternative.
+
 ## Gangs
 Sidebar -> **Gangs** lists your gangs. **New gang**: name it, fill in a member, press **Add to gang**, repeat, then **Finish** connects every member to every other member (strength blank = 50). On a gang, **Add members** connects each new member to everyone already in it. Deleting a gang keeps its edges. Gangs are saved in the data file.
 

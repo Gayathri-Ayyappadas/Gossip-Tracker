@@ -10,7 +10,9 @@ function toast(t,bad){const d=E('div','toast'+(bad?' bad':''),esc(t));document.b
 const col=b=>b?`hsl(${[...b].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7)},65%,55%)`:'#8a97b0',
 bar=w=>`<span class=bar><i style="width:${w}%;background:hsl(${w*1.2},75%,50%)"></i></span> ${w}`,
 chip=id=>`<span class=chip style="border-color:${col(byId[id]?.branch)}">${esc(byId[id]?.name??id)}</span>`,
-chain=(p,w)=>p.map((id,i)=>chip(id)+(i<p.length-1?`<span class=arr>${w?'─'+w[i]+'→':'→'}</span>`:'')).join('');
+chain=(p,w,ty)=>p.map((id,i)=>{const au=ty&&!ty[i];return chip(id)+(i<p.length-1?`<span class="arr${au?' auto':''}" title="${au?'auto edge (unconfirmed)':'manual edge'}">${w?(au?'┄':'─')+w[i]+(au?'┄':'─')+'→':'→'}</span>`:'')}).join(''),
+ds=t=>`<span class=ds>Data structures: ${t}</span>`,
+unc='<span class="tag unc">auto-path · unconfirmed</span>';
 
 /* ---------- zoomable / pannable SVG ---------- */
 function zoomSVG(box){box.innerHTML='';const svg=S('svg',{}),g=S('g',{},svg);box.append(svg);let k=1,x=0,y=0,d=null;
@@ -46,9 +48,9 @@ function drawGraph(box,nodes,edges,o={}){
 /* ---------- rooted tree ---------- */
 function drawTree(box,d){const z=zoomSVG(box),ch={},pos={};let leaf=0;d.nodes.forEach(n=>(ch[n.parent]=ch[n.parent]||[]).push(n));
  (function go(id,dep){const k=ch[id]||[];k.forEach(c=>go(c.id,dep+1));pos[id]={x:k.length?(pos[k[0].id].x+pos[k[k.length-1].id].x)/2:leaf++*110,y:dep*110}})(d.root,0);
- d.nodes.forEach(n=>{if(n.parent<0)return;const a=pos[n.parent],b=pos[n.id];S('path',{d:`M${a.x},${a.y} C${a.x},${(a.y+b.y)/2} ${b.x},${(a.y+b.y)/2} ${b.x},${b.y}`,fill:'none',stroke:`hsl(${n.w*1.2},75%,50%)`,'stroke-width':1+n.w/15},z.g);
+ d.nodes.forEach(n=>{if(n.parent<0)return;const a=pos[n.parent],b=pos[n.id];S('path',{d:`M${a.x},${a.y} C${a.x},${(a.y+b.y)/2} ${b.x},${(a.y+b.y)/2} ${b.x},${b.y}`,fill:'none',stroke:`hsl(${n.w*1.2},75%,50%)`,'stroke-width':1+n.w/15,'stroke-dasharray':n.manual?'':'5 4'},z.g);
   const t=S('text',{x:(a.x+b.x)/2+6,y:(a.y+b.y)/2,fill:'#9fb0e0','font-size':10},z.g);t.textContent=n.w});
- d.nodes.forEach(n=>{const p=pos[n.id],r=n.id==d.root?26:20;S('circle',{cx:p.x,cy:p.y,r,fill:col(byId[n.id]?.branch),stroke:n.id==d.root?'#fff':'#0b1020','stroke-width':3},z.g);
+ d.nodes.forEach(n=>{const p=pos[n.id],r=n.id==d.root?26:20;S('circle',{cx:p.x,cy:p.y,r,fill:col(byId[n.id]?.branch),stroke:n.id==d.root?'#fff':n.confirmed?'#0b1020':'#e0a030','stroke-width':3,'stroke-dasharray':n.confirmed?'':'3 2'},z.g);
   const t=S('text',{x:p.x,y:p.y+r+13,'text-anchor':'middle',fill:'#dfe6ff','font-size':11},z.g);t.textContent=byId[n.id]?.name;
   const c=S('text',{x:p.x,y:p.y+4,'text-anchor':'middle',fill:'#000','font-size':10},z.g);c.textContent=n.id==d.root?'root':n.cost});z.fit()}
 
@@ -66,36 +68,36 @@ function ask(m,title,labels,run,pre){m.append(E('h2','',title));const bx=E('div'
  const go2=async()=>{out.innerHTML='';try{await run(ps.map(p=>p.id()),out)}catch(e){toast(e.message,1)}};b.onclick=go2;if(pre!=null){ps[0].set(pre);go2()}}
 
 /* ---------- pages ---------- */
-pages.graph=async m=>{const g=await load();m.append(E('h2','',`Graph <small>${g.people.length} people · ${g.edges.length} edges · dashed = auto edge</small>`));
+pages.graph=async m=>{const g=await load();m.append(E('h2','',`Graph <small>${g.people.length} people · ${g.edges.length} edges · dashed = auto edge</small>${ds('dynamic array of people + array of linked adjacency lists · force-directed layout in the browser')}`));
  if(!g.people.length){const b=E('button','btn','Load sample data');b.onclick=async()=>{await api('SAMPLE');go('graph')};m.append(E('p','','Nothing here yet — add people or '),b);return}
  const s=E('input','search'),info=E('div','info','Click a bubble for actions · scroll to zoom · drag the background to pan · drag a bubble to move it'),box=E('div','vis tall');s.placeholder='Highlight people…';m.append(s,box,info);
  const draw=()=>{const q=s.value.toLowerCase();drawGraph(box,g.people,g.edges,{hl:q?new Set(g.people.filter(p=>[p.name,p.branch,p.floor,p.state,p.district,...p.clubs,...p.extra].join(' ').toLowerCase().includes(q)).map(p=>p.id)):null,
   click:p=>{info.innerHTML=`<b>${esc(p.name)}</b> ${esc(p.branch)} ${esc(p.floor)} — `+[['connections','Connections'],['tree','Tree'],['top','Top 10'],['edit','Edit']].map(([k,l])=>`<button data-k=${k}>${l}</button>`).join('');
    info.querySelectorAll('button').forEach(b=>b.onclick=()=>b.dataset.k=='edit'?go('addEdge',{a:p}):go(b.dataset.k,p.id))}})};s.oninput=draw;draw()};
-pages.vertices=async m=>{m.append(E('h2','','Vertices <small>(listed in BFS order)</small>'));const s=E('input','search'),out=E('div','card');s.placeholder='Search name, branch, floor, state, district, club…';m.append(s,out);
+pages.vertices=async m=>{m.append(E('h2','','Vertices <small>(listed in BFS order)</small>'+ds('BFS over every component with queue[] / visited[] arrays · adjacency lists')));const s=E('input','search'),out=E('div','card');s.placeholder='Search name, branch, floor, state, district, club…';m.append(s,out);
  const run=async()=>{const r=await api('VERTICES',s.value);out.innerHTML='<table><tr><th>Name<th>Branch<th>Floor<th>Place<th>Clubs<th>Other<th>Links<th></tr>'+r.people.map(p=>`<tr><td><b>${esc(p.name)}</b><td>${esc(p.branch)}<td>${esc(p.floor)}<td>${esc(p.district)}${p.state?', '+esc(p.state):''}<td>${p.clubs.map(c=>`<span class=tag>${esc(c)}</span>`).join('')}<td>${p.extra.map((v,k)=>v?`<span class=tag>${esc(fields[k].name)}: ${esc(v)}</span>`:'').join('')}<td>${p.degree}<td><button data-e=${p.id}>Edit</button><button data-d=${p.id}>Delete</button>`).join('')+'</table>';
   out.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>go('addEdge',{a:byId[b.dataset.e]}));
   out.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{if(confirm('Delete '+byId[b.dataset.d].name+' and all their edges?')){await api('DELETE_PERSON',b.dataset.d);await load();run()}})};s.oninput=run;run()};
-pages.edges=async m=>{m.append(E('h2','','Edges <small>(adjacency lists parsed)</small>'));const s=E('input','search'),out=E('div','card');s.placeholder='Search by name or exact strength…';m.append(s,out);
+pages.edges=async m=>{m.append(E('h2','','Edges <small>(adjacency lists parsed)</small>'+ds('array of singly linked adjacency lists, each undirected edge stored in both lists')));const s=E('input','search'),out=E('div','card');s.placeholder='Search by name or exact strength…';m.append(s,out);
  const run=async()=>{const es=(await api('EDGES',s.value)).edges;out.innerHTML='<table><tr><th>Person<th>Person<th>Strength<th>Type<th></tr>'+es.map((e,i)=>`<tr><td>${chip(e.u)}<td>${chip(e.v)}<td>${bar(e.w)}<td>${e.manual?'manual':'auto'}<td><button data-e=${i}>Edit</button><button data-d=${i}>Delete</button>`).join('')+'</table>';
   out.querySelectorAll('[data-e]').forEach(b=>{const e=es[b.dataset.e];b.onclick=()=>go('addEdge',{a:byId[e.u],b:byId[e.v],w:e.w})});
   out.querySelectorAll('[data-d]').forEach(b=>{const e=es[b.dataset.d];b.onclick=async()=>{if(confirm('Delete this edge?')){await api('DELETE_EDGE',e.u,e.v);run()}}})};s.oninput=run;run()};
-pages.addVertex=m=>{m.append(E('h2','','Add vertex'));const F=pform('Person'),b=E('button','btn','Save');m.append(F.el,b);
+pages.addVertex=m=>{m.append(E('h2','','Add vertex'+ds('dynamic array of people (realloc) · adjacency lists updated by auto-linking · stacked auto weights')));const F=pform('Person'),b=E('button','btn','Save');m.append(F.el,b);
  b.onclick=async()=>{try{if(!F.name())throw Error('Name is required');const r=await api('SAVE_PERSON',...F.get());toast(`${F.name()} saved · ${r.auto} auto link(s)`);await load();F.set({})}catch(e){toast(e.message,1)}}};
-pages.addEdge=(m,o={})=>{m.append(E('h2','',o.b?'Edit edge':o.a?'Edit person <small>(fill Person 2 to also add an edge)</small>':'Add edge <small>(stays open — keep adding)</small>'));
+pages.addEdge=(m,o={})=>{m.append(E('h2','',o.b?'Edit edge':o.a?'Edit person <small>(fill Person 2 to also add an edge)</small>':'Add edge <small>(stays open — keep adding)</small>'+ds('singly linked adjacency list insert in both directions (manual edge)')));
  const A=pform('Person 1'),B=pform('Person 2'),row=E('div','two'),w=E('input'),b=E('button','btn','Save'),wl=E('label','','Friendship strength 1-100 (blank = 50)');
  if(o.a)A.set(o.a);if(o.b)B.set(o.b);row.append(A.el,B.el);w.type='number';w.min=1;w.max=100;w.value=o.w||'';w.style.maxWidth='200px';wl.append(w);m.append(row,E('div','card','').appendChild(wl).parentNode,b);
  b.onclick=async()=>{try{const only=!B.name()&&A.id()!=='';if(!A.name()||(!only&&!B.name()))throw Error('Both names are required');
   const ra=await api('SAVE_PERSON',...A.get());let t=`${A.name()} saved`,au=ra.auto;
   if(!only){const rb=await api('SAVE_PERSON',...B.get()),re=await api('ADD_EDGE',ra.id,rb.id,w.value);au+=rb.auto;t=`${re.created?'Edge added':'Edge updated'}: ${A.name()} — ${B.name()} (${re.w})`}
   toast(`${t} · ${au} auto link(s)`);await load();if(o.a)go(o.b?'edges':'vertices');else{A.set({});B.set({});w.value=''}}catch(e){toast(e.message,1)}}};
-pages.gangs=async m=>{const r=await api('GANGS');m.append(E('h2','','Gangs <small>(everyone in a gang is connected to everyone)</small>'));
+pages.gangs=async m=>{const r=await api('GANGS');m.append(E('h2','','Gangs <small>(everyone in a gang is connected to everyone)</small>'+ds('array of gangs, each an array of member ids · all-pairs edge insert into adjacency lists (manual edges)')));
  const nb=E('button','btn','➕ New gang');nb.onclick=()=>go('gang');m.append(nb);
  if(!r.gangs.length)m.append(E('div','card info','No gangs yet.'));
  r.gangs.forEach(g=>{const c=E('div','card',`<h3>${esc(g.name)} <small>${g.members.length} members · strength ${g.weight}</small></h3>`+g.members.map(chip).join('')+'<p></p>'),
   ab=E('button','btn','Add members'),db=E('button','','Delete gang');ab.onclick=()=>go('gang',g);
   db.onclick=async()=>{if(confirm(`Forget gang "${g.name}"? (the edges stay)`)){await api('GANG_DELETE',g.name);go('gangs')}};c.append(ab,db);m.append(c)})};
-pages.gang=(m,g)=>{m.append(E('h2','',g?`Add to gang: ${esc(g.name)} <small>(new members get connected to everyone in the gang)</small>`:'New gang <small>(keep adding members, press Finish to connect everyone to everyone)</small>'));
+pages.gang=(m,g)=>{m.append(E('h2','',g?`Add to gang: ${esc(g.name)} <small>(new members get connected to everyone in the gang)</small>${ds('gang = array of member ids · each new member gets an edge to every old member in the adjacency lists')}`:'New gang <small>(keep adding members, press Finish to connect everyone to everyone)</small>'+ds('gang = array of member ids · all-pairs edge insert into adjacency lists (manual edges)')));
  const F=pform('Gang member'),ids=g?[...g.members]:[],nw=E('input'),nl=E('label','','Gang name *'),sw=E('input'),sl=E('label','','Gang friendship strength 1-100 (blank = '+(g?g.weight:50)+')'),add=E('button','btn','Add to gang'),fin=E('button','btn','Finish'),list=E('div','card','');
  nw.value=g?g.name:'';nw.disabled=!!g;nl.append(nw);sw.type='number';sw.min=1;sw.max=100;sw.style.maxWidth='200px';sl.append(sw);if(g)sl.style.display='none';
  const show=()=>list.innerHTML=`<h3>Gang so far (${ids.length})</h3>`+(ids.length?ids.map(chip).join(''):'<small>No members yet</small>');show();
@@ -104,24 +106,26 @@ pages.gang=(m,g)=>{m.append(E('h2','',g?`Add to gang: ${esc(g.name)} <small>(new
  fin.onclick=async()=>{try{if(F.name())await addMember();const r=await api('GANG_SAVE',nw.value,sw.value,ids.join(','));
   toast(`Gang saved · ${r.created} edge(s) added, ${r.updated} updated`);go('gangs')}catch(e){toast(e.message,1)}};
  m.append(E('div','card','').appendChild(nl).parentNode,E('div','card','').appendChild(sl).parentNode,list,F.el,add,fin)};
-pages.connections=(m,pre)=>ask(m,'Connections of a person',['Person'],async([id],out)=>{const r=await api('CONNECTIONS',id);
+pages.connections=(m,pre)=>ask(m,'Connections of a person'+ds('graph = array of linked adjacency lists · BFS with queue[] / visited[] / parent[] arrays for indirect paths · probable list by comparing person fields'),['Person'],async([id],out)=>{const r=await api('CONNECTIONS',id);
  out.append(E('div','card',`<h3>Direct (${r.direct.length})</h3>`+r.direct.map(d=>`<div class=row>${chip(d.id)} ${bar(d.w)} <small>${d.manual?'manual':'auto'}</small></div>`).join('')),
   E('div','card',`<h3>Indirect (${r.indirect.length})</h3>`+r.indirect.map(d=>`<div class=row>${chain(d.path)} <small>${d.hops} hops</small></div>`).join('')),
   E('div','card',`<h3>Probable — same branch / floor / district / club (${r.probable.length})</h3>`+r.probable.map(d=>`<div class=row>${chip(d.id)} ${d.reasons.map(x=>`<span class=tag>${esc(x)}</span>`).join('')}</div>`).join('')))},pre);
-pages.tree=(m,pre)=>ask(m,'Shortest-path tree',['Root person'],async([id],out)=>{const d=await api('TREE',id),box=E('div','vis');out.append(box);drawTree(box,d);
+pages.tree=(m,pre)=>ask(m,'Shortest-path tree'+ds('Dijkstra with dist[] / parent[] / visited[] arrays (manual edges first) · parent[] array forms the rooted tree (dashed = auto edge, amber outline = unconfirmed)'),['Root person'],async([id],out)=>{const d=await api('TREE',id),box=E('div','vis');out.append(box);drawTree(box,d);
  if(d.unreachable.length)out.append(E('p','info','Not reachable: '+d.unreachable.map(chip).join('')))},pre);
-pages.top=(m,pre)=>ask(m,'Top 10 probable sources',['Person'],async([id],out)=>{const r=await api('TOP',id);
- out.append(E('div','card',r.sources.length?r.sources.map((s,i)=>`<div class=row><b>#${i+1}</b> ${chip(s.id)} <span class=pbar><i style="width:${s.prob}%"></i></span> <b>${s.prob}%</b> <small>cost ${s.cost} · ${s.hops} hop(s) · strength ${s.strength}</small><br>${chain(s.path)}</div>`).join(''):'No one is connected to this person yet.'))},pre);
-pages.path=m=>ask(m,'Strongest path between two people',['From','To'],async([a,b],out)=>{const r=await api('PATH',a,b);
- out.append(E('div','card',r.found?`${chain(r.path,r.weights)}<p>${r.hops} hop(s) · total strength ${r.strength} · cost ${r.cost}</p>`:'No path — these two are not connected.'))});
-pages.filter=async m=>{m.append(E('h2','','Filter by parameter'));const bx=E('div','card bar-row'),k=E('select','','<option>branch<option>floor<option>state<option>district<option>club'+fields.map(f=>`<option>${esc(f.name)}`).join('')),v=E('select'),b=E('button','btn','Show'),out=E('div');
+pages.top=(m,pre)=>ask(m,'Top 10 probable sources'+ds('graph = array of linked adjacency lists · Dijkstra with dist[] / parent[] / visited[] arrays (manual edges first) · repeated selection over dist[] for the top 10 · path rebuilt into an array'),['Person'],async([id],out)=>{const r=await api('TOP',id);
+ out.append(E('div','card',r.sources.length?r.sources.map((s,i)=>`<div class=row><b>#${i+1}</b> ${chip(s.id)} <span class=pbar><i style="width:${s.prob}%"></i></span> <b>${s.prob}%</b> <small>cost ${s.route.cost} · ${s.route.hops} hop(s) · strength ${s.route.strength}</small> ${s.confirmed?'':unc}<br>${chain(s.route.path,s.route.weights,s.route.manual)}${s.alt?`<br><small>Shorter auto-path (unconfirmed): cost ${s.alt.cost} · ${s.alt.hops} hop(s)</small><br>${chain(s.alt.path,s.alt.weights,s.alt.manual)}`:''}</div>`).join('')+'<p class=info>Solid arrow = manual (confirmed) edge · dashed ┄ = auto edge (unconfirmed). Manual routes are always preferred.</p>':'No one is connected to this person yet.'))},pre);
+pages.path=m=>ask(m,'Strongest path between two people'+ds('graph = array of linked adjacency lists · Dijkstra with dist[] / parent[] / visited[] arrays, run on manual edges only and on all edges · path rebuilt from parent[] into an array'),['From','To'],async([a,b],out)=>{const r=await api('PATH',a,b),rt=x=>`${chain(x.path,x.weights,x.manual)}<p>${x.hops} hop(s) · total strength ${x.strength} · cost ${x.cost}</p>`;
+ if(!r.found){out.append(E('div','card','No path — these two are not connected.'));return}
+ if(r.manual)out.append(E('div','card','<h3>Confirmed path <small>(manual edges only)</small></h3>'+rt(r.manual)));
+ if(r.auto)out.append(E('div','card',`<h3>${r.manual?'Shorter auto-path':'Only an auto-path exists'} ${unc}</h3>`+rt(r.auto)+'<p class=info>Dashed ┄ edges are auto edges (same branch / club / field…), not confirmed friendships.</p>'))});
+pages.filter=async m=>{m.append(E('h2','','Filter by parameter'+ds('linear scan of the people array · induced subgraph taken from the adjacency lists')));const bx=E('div','card bar-row'),k=E('select','','<option>branch<option>floor<option>state<option>district<option>club'+fields.map(f=>`<option>${esc(f.name)}`).join('')),v=E('select'),b=E('button','btn','Show'),out=E('div');
  const vals={branch:BRANCHES.map(x=>x[0]),floor:FLOORS,state:[...Object.keys(STATES),...Object.keys(UNION_TERRITORIES)],district:[...new Set(Object.values(DISTRICTS).flat())].sort(),club:[...new Set(people.flatMap(p=>p.clubs))],...Object.fromEntries(fields.map((f,i)=>[f.name,[...new Set(people.map(p=>p.extra[i]).filter(Boolean))]]))};
  const fv=()=>v.innerHTML=vals[k.value].map(x=>`<option>${esc(x)}`).join('');fv();k.onchange=fv;
  [['Parameter',k],['Value',v]].forEach(([l,e])=>bx.append(E('label','',l).appendChild(e).parentNode));bx.append(b);m.append(bx,out);
  b.onclick=async()=>{out.innerHTML='';try{const r=await api('FILTER',k.value,v.value);if(!r.people.length){out.append(E('p','info','Nobody matches.'));return}
   const box=E('div','vis');out.append(E('p','info',`${r.people.length} people match`),box,E('div','card',r.people.map(p=>chip(p.id)).join('')));drawGraph(box,r.people,r.edges,{})}catch(e){toast(e.message,1)}}};
 
-pages.fields=async m=>{m.append(E('h2','','Extra fields <small>(each shared value adds its weight to the auto edge, max 100)</small>'));
+pages.fields=async m=>{m.append(E('h2','','Extra fields <small>(each shared value adds its weight to the auto edge, max 100)</small>'+ds('array of fields + per-person value array · auto edges rebuilt over all adjacency lists')));
  const add=E('div','card bar-row','<label>New field name<input class=fn placeholder="e.g. Hostel"></label><label>Auto edge weight 0-100 (0 = no edge)<input class=fw type=number min=0 max=100 value=10></label>'),b=E('button','btn','Add field'),list=E('div','card','<h3>Your fields</h3>');add.append(b);
  const run=(fn,msg)=>async()=>{try{await fn();toast(msg);go('fields')}catch(e){toast(e.message,1)}};
  b.onclick=run(()=>api('ADD_FIELD',add.querySelector('.fn').value,add.querySelector('.fw').value),'Field added');
