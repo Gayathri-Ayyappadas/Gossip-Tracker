@@ -1,0 +1,112 @@
+/* Gossip Tracker frontend - only draws things; every answer comes from the C engine via POST /api */
+const NS='http://www.w3.org/2000/svg',$=s=>document.querySelector(s),
+E=(t,c,h)=>{const e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e},
+esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
+S=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.append(e);return e};
+let people=[],byId={};const pages={};
+async function api(...a){const r=await fetch('/api',{method:'POST',body:a.map(x=>String(x??'').replace(/[|\r\n]/g,' ')).join('|')}),j=await r.json();if(!j.ok)throw Error(j.error);return j}
+async function load(){const g=await api('GRAPH');people=g.people;byId={};people.forEach(p=>byId[p.id]=p);$('#names').innerHTML=people.map(p=>`<option value="${esc(p.name)}">`).join('');return g}
+function toast(t,bad){const d=E('div','toast'+(bad?' bad':''),esc(t));document.body.append(d);setTimeout(()=>d.remove(),3200)}
+const col=b=>b?`hsl(${[...b].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7)},65%,55%)`:'#8a97b0',
+bar=w=>`<span class=bar><i style="width:${w}%;background:hsl(${w*1.2},75%,50%)"></i></span> ${w}`,
+chip=id=>`<span class=chip style="border-color:${col(byId[id]?.branch)}">${esc(byId[id]?.name??id)}</span>`,
+chain=(p,w)=>p.map((id,i)=>chip(id)+(i<p.length-1?`<span class=arr>${w?'─'+w[i]+'→':'→'}</span>`:'')).join('');
+
+/* ---------- zoomable / pannable SVG ---------- */
+function zoomSVG(box){box.innerHTML='';const svg=S('svg',{}),g=S('g',{},svg);box.append(svg);let k=1,x=0,y=0,d=null;
+ const ap=()=>g.setAttribute('transform',`translate(${x},${y}) scale(${k})`),
+ zoom=f=>{const px=box.clientWidth/2,py=box.clientHeight/2;x=px-(px-x)*f;y=py-(py-y)*f;k*=f;ap()},
+ fit=()=>{const b=g.getBBox();if(!b.width)return;const W=box.clientWidth,H=box.clientHeight;k=Math.min(W/(b.width+90),H/(b.height+90),2);x=W/2-(b.x+b.width/2)*k;y=H/2-(b.y+b.height/2)*k;ap()};
+ svg.onwheel=e=>{e.preventDefault();const r=svg.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top,f=e.deltaY<0?1.15:1/1.15;x=px-(px-x)*f;y=py-(py-y)*f;k*=f;ap()};
+ svg.onpointerdown=e=>{if(e.target===svg){d=[e.clientX-x,e.clientY-y];svg.setPointerCapture(e.pointerId)}};
+ svg.onpointermove=e=>{if(d){x=e.clientX-d[0];y=e.clientY-d[1];ap()}};svg.onpointerup=()=>d=null;
+ const zc=E('div','zc','<button>+</button><button>−</button><button>⤢</button>');box.append(zc);
+ const [a,b,c]=zc.children;a.onclick=()=>zoom(1.3);b.onclick=()=>zoom(1/1.3);c.onclick=fit;return{svg,g,fit}}
+
+/* ---------- graph bubbles (force layout) ---------- */
+function drawGraph(box,nodes,edges,o={}){
+ const z=zoomSVG(box),W=box.clientWidth||800,H=box.clientHeight||520,idx={};nodes=nodes.map(p=>({...p}));
+ nodes.forEach((p,i)=>{idx[p.id]=i;p.x=W/2+Math.cos(i*2.4)*(30+i*6);p.y=H/2+Math.sin(i*2.4)*(30+i*6)});
+ const L=edges.filter(e=>idx[e.u]!=null&&idx[e.v]!=null);
+ for(let t=0;t<250;t++){const c=1-t/250;
+  for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){const a=nodes[i],b=nodes[j],dx=a.x-b.x,dy=a.y-b.y,d=Math.hypot(dx,dy)||.1,f=Math.min(20,2500/(d*d))*c;a.x+=dx/d*f;a.y+=dy/d*f;b.x-=dx/d*f;b.y-=dy/d*f}
+  L.forEach(e=>{const a=nodes[idx[e.u]],b=nodes[idx[e.v]],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||.1,f=(d-90)*.02*c;a.x+=dx/d*f;a.y+=dy/d*f;b.x-=dx/d*f;b.y-=dy/d*f});
+  nodes.forEach(a=>{a.x+=(W/2-a.x)*.01;a.y+=(H/2-a.y)*.01})}
+ const dim=id=>o.hl&&!o.hl.has(id)?.2:1,lines=L.map(e=>{const l=S('line',{stroke:e.manual?'#7e8cff':'#56627f','stroke-width':1+e.w/20,'stroke-dasharray':e.manual?'':'4 3',opacity:Math.min(dim(e.u),dim(e.v))*.8},z.g);S('title',{},l).textContent=`${byId[e.u]?.name} — ${byId[e.v]?.name}: ${e.w}`;return[l,e]}),
+ pos=()=>lines.forEach(([l,e])=>{const a=nodes[idx[e.u]],b=nodes[idx[e.v]];l.setAttribute('x1',a.x);l.setAttribute('y1',a.y);l.setAttribute('x2',b.x);l.setAttribute('y2',b.y)});pos();
+ nodes.forEach(p=>{const gr=S('g',{opacity:dim(p.id),style:'cursor:pointer'},z.g),r=8+Math.min(p.degree||0,10)*1.6,
+  c=S('circle',{r,fill:col(p.branch),stroke:'#fff','stroke-width':o.hl&&o.hl.has(p.id)?3:1},gr),t=S('text',{'text-anchor':'middle',fill:'#dfe6ff','font-size':11,dy:r+12},gr);t.textContent=p.name;
+  const mv=()=>{c.setAttribute('cx',p.x);c.setAttribute('cy',p.y);t.setAttribute('x',p.x);t.setAttribute('y',p.y)};mv();
+  S('title',{},gr).textContent=`${p.name}\n${p.branch||'-'} · ${p.floor||'-'} · ${p.district||'-'} ${p.state||''}\nClubs: ${(p.clubs||[]).join(', ')||'-'}`;
+  let drag=0;gr.onpointerdown=e=>{drag=1;gr.setPointerCapture(e.pointerId);e.stopPropagation()};
+  gr.onpointermove=e=>{if(drag){const q=z.svg.createSVGPoint();q.x=e.clientX;q.y=e.clientY;const w=q.matrixTransform(z.g.getScreenCTM().inverse());p.x=w.x;p.y=w.y;mv();pos();drag=2}};
+  gr.onpointerup=()=>{if(drag==1&&o.click)o.click(p);drag=0}});
+ z.fit()}
+
+/* ---------- rooted tree ---------- */
+function drawTree(box,d){const z=zoomSVG(box),ch={},pos={};let leaf=0;d.nodes.forEach(n=>(ch[n.parent]=ch[n.parent]||[]).push(n));
+ (function go(id,dep){const k=ch[id]||[];k.forEach(c=>go(c.id,dep+1));pos[id]={x:k.length?(pos[k[0].id].x+pos[k[k.length-1].id].x)/2:leaf++*110,y:dep*110}})(d.root,0);
+ d.nodes.forEach(n=>{if(n.parent<0)return;const a=pos[n.parent],b=pos[n.id];S('path',{d:`M${a.x},${a.y} C${a.x},${(a.y+b.y)/2} ${b.x},${(a.y+b.y)/2} ${b.x},${b.y}`,fill:'none',stroke:`hsl(${n.w*1.2},75%,50%)`,'stroke-width':1+n.w/15},z.g);
+  const t=S('text',{x:(a.x+b.x)/2+6,y:(a.y+b.y)/2,fill:'#9fb0e0','font-size':10},z.g);t.textContent=n.w});
+ d.nodes.forEach(n=>{const p=pos[n.id],r=n.id==d.root?26:20;S('circle',{cx:p.x,cy:p.y,r,fill:col(byId[n.id]?.branch),stroke:n.id==d.root?'#fff':'#0b1020','stroke-width':3},z.g);
+  const t=S('text',{x:p.x,y:p.y+r+13,'text-anchor':'middle',fill:'#dfe6ff','font-size':11},z.g);t.textContent=byId[n.id]?.name;
+  const c=S('text',{x:p.x,y:p.y+4,'text-anchor':'middle',fill:'#000','font-size':10},z.g);c.textContent=n.id==d.root?'root':n.cost});z.fit()}
+
+/* ---------- person form (used by Add Vertex / Add Edge / edit) ---------- */
+function pform(title){const el=E('div','card pf',`<h3>${title}</h3><label>Name *<input class=n list=names></label><label>Branch<select class=b></select></label><label>Floor<select class=f></select></label><label>State / UT<select class=s></select></label><label>District<select class=d></select></label><label>Clubs (comma separated, max 5)<input class=c></label>`),q=c=>el.querySelector('.'+c);let id='';
+ const fill=(s,o)=>s.innerHTML='<option value="">—</option>'+o.map(x=>`<option value="${esc(x[0])}">${esc(x[1])}</option>`).join(''),dup=a=>a.map(x=>[x,x]);
+ fill(q('b'),BRANCHES);fill(q('f'),dup(FLOORS));fill(q('s'),dup([...Object.keys(STATES),...Object.keys(UNION_TERRITORIES)]));
+ const dist=()=>fill(q('d'),dup(DISTRICTS[q('s').value]||[]));dist();q('s').onchange=dist;
+ const set=o=>{id=o.id??'';q('n').value=o.name||'';q('b').value=o.branch||'';q('f').value=o.floor||'';q('s').value=o.state||'';dist();q('d').value=o.district||'';q('c').value=(o.clubs||[]).join(', ')};
+ q('n').onchange=()=>{if(id==='' ){const o=people.find(x=>x.name.toLowerCase()==q('n').value.trim().toLowerCase());if(o){set(o);id=''}}};
+ return{el,set,name:()=>q('n').value.trim(),id:()=>id,get:()=>[id,q('n').value.trim(),q('b').value,q('f').value,q('s').value,q('d').value,q('c').value.split(',').map(s=>s.trim()).filter(Boolean).slice(0,5).join(',')]}}
+function picker(label){const el=E('label','',label+'<input list=names placeholder="type a name">'),i=el.querySelector('input');
+ return{el,set:id=>i.value=byId[id].name,id:()=>{const p=people.find(x=>x.name.toLowerCase()==i.value.trim().toLowerCase());if(!p)throw Error('Choose '+label.toLowerCase()+' from the list');return p.id}}}
+function ask(m,title,labels,run,pre){m.append(E('h2','',title));const bx=E('div','card bar-row'),ps=labels.map(l=>{const p=picker(l);bx.append(p.el);return p}),b=E('button','btn','Show'),out=E('div');bx.append(b);m.append(bx,out);
+ const go2=async()=>{out.innerHTML='';try{await run(ps.map(p=>p.id()),out)}catch(e){toast(e.message,1)}};b.onclick=go2;if(pre!=null){ps[0].set(pre);go2()}}
+
+/* ---------- pages ---------- */
+pages.graph=async m=>{const g=await load();m.append(E('h2','',`Graph <small>${g.people.length} people · ${g.edges.length} edges · dashed = auto edge</small>`));
+ if(!g.people.length){const b=E('button','btn','Load sample data');b.onclick=async()=>{await api('SAMPLE');go('graph')};m.append(E('p','','Nothing here yet — add people or '),b);return}
+ const s=E('input','search'),info=E('div','info','Click a bubble for actions · scroll to zoom · drag the background to pan · drag a bubble to move it'),box=E('div','vis tall');s.placeholder='Highlight people…';m.append(s,box,info);
+ const draw=()=>{const q=s.value.toLowerCase();drawGraph(box,g.people,g.edges,{hl:q?new Set(g.people.filter(p=>[p.name,p.branch,p.floor,p.state,p.district,...p.clubs].join(' ').toLowerCase().includes(q)).map(p=>p.id)):null,
+  click:p=>{info.innerHTML=`<b>${esc(p.name)}</b> ${esc(p.branch)} ${esc(p.floor)} — `+[['connections','Connections'],['tree','Tree'],['top','Top 10'],['edit','Edit']].map(([k,l])=>`<button data-k=${k}>${l}</button>`).join('');
+   info.querySelectorAll('button').forEach(b=>b.onclick=()=>b.dataset.k=='edit'?go('addEdge',{a:p}):go(b.dataset.k,p.id))}})};s.oninput=draw;draw()};
+pages.vertices=async m=>{m.append(E('h2','','Vertices <small>(listed in BFS order)</small>'));const s=E('input','search'),out=E('div','card');s.placeholder='Search name, branch, floor, state, district, club…';m.append(s,out);
+ const run=async()=>{const r=await api('VERTICES',s.value);out.innerHTML='<table><tr><th>Name<th>Branch<th>Floor<th>Place<th>Clubs<th>Links<th></tr>'+r.people.map(p=>`<tr><td><b>${esc(p.name)}</b><td>${esc(p.branch)}<td>${esc(p.floor)}<td>${esc(p.district)}${p.state?', '+esc(p.state):''}<td>${p.clubs.map(c=>`<span class=tag>${esc(c)}</span>`).join('')}<td>${p.degree}<td><button data-e=${p.id}>Edit</button><button data-d=${p.id}>Delete</button>`).join('')+'</table>';
+  out.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>go('addEdge',{a:byId[b.dataset.e]}));
+  out.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{if(confirm('Delete '+byId[b.dataset.d].name+' and all their edges?')){await api('DELETE_PERSON',b.dataset.d);await load();run()}})};s.oninput=run;run()};
+pages.edges=async m=>{m.append(E('h2','','Edges <small>(adjacency lists parsed)</small>'));const s=E('input','search'),out=E('div','card');s.placeholder='Search by name or exact strength…';m.append(s,out);
+ const run=async()=>{const es=(await api('EDGES',s.value)).edges;out.innerHTML='<table><tr><th>Person<th>Person<th>Strength<th>Type<th></tr>'+es.map((e,i)=>`<tr><td>${chip(e.u)}<td>${chip(e.v)}<td>${bar(e.w)}<td>${e.manual?'manual':'auto'}<td><button data-e=${i}>Edit</button><button data-d=${i}>Delete</button>`).join('')+'</table>';
+  out.querySelectorAll('[data-e]').forEach(b=>{const e=es[b.dataset.e];b.onclick=()=>go('addEdge',{a:byId[e.u],b:byId[e.v],w:e.w})});
+  out.querySelectorAll('[data-d]').forEach(b=>{const e=es[b.dataset.d];b.onclick=async()=>{if(confirm('Delete this edge?')){await api('DELETE_EDGE',e.u,e.v);run()}}})};s.oninput=run;run()};
+pages.addVertex=m=>{m.append(E('h2','','Add vertex'));const F=pform('Person'),b=E('button','btn','Save');m.append(F.el,b);
+ b.onclick=async()=>{try{if(!F.name())throw Error('Name is required');const r=await api('SAVE_PERSON',...F.get());toast(`${F.name()} saved · ${r.auto} auto link(s)`);await load();F.set({})}catch(e){toast(e.message,1)}}};
+pages.addEdge=(m,o={})=>{m.append(E('h2','',o.b?'Edit edge':o.a?'Edit person <small>(fill Person 2 to also add an edge)</small>':'Add edge <small>(stays open — keep adding)</small>'));
+ const A=pform('Person 1'),B=pform('Person 2'),row=E('div','two'),w=E('input'),b=E('button','btn','Save'),wl=E('label','','Friendship strength 1-100 (blank = 50)');
+ if(o.a)A.set(o.a);if(o.b)B.set(o.b);row.append(A.el,B.el);w.type='number';w.min=1;w.max=100;w.value=o.w||'';w.style.maxWidth='200px';wl.append(w);m.append(row,E('div','card','').appendChild(wl).parentNode,b);
+ b.onclick=async()=>{try{const only=!B.name()&&A.id()!=='';if(!A.name()||(!only&&!B.name()))throw Error('Both names are required');
+  const ra=await api('SAVE_PERSON',...A.get());let t=`${A.name()} saved`,au=ra.auto;
+  if(!only){const rb=await api('SAVE_PERSON',...B.get()),re=await api('ADD_EDGE',ra.id,rb.id,w.value);au+=rb.auto;t=`${re.created?'Edge added':'Edge updated'}: ${A.name()} — ${B.name()} (${re.w})`}
+  toast(`${t} · ${au} auto link(s)`);await load();if(o.a)go(o.b?'edges':'vertices');else{A.set({});B.set({});w.value=''}}catch(e){toast(e.message,1)}}};
+pages.connections=(m,pre)=>ask(m,'Connections of a person',['Person'],async([id],out)=>{const r=await api('CONNECTIONS',id);
+ out.append(E('div','card',`<h3>Direct (${r.direct.length})</h3>`+r.direct.map(d=>`<div class=row>${chip(d.id)} ${bar(d.w)} <small>${d.manual?'manual':'auto'}</small></div>`).join('')),
+  E('div','card',`<h3>Indirect (${r.indirect.length})</h3>`+r.indirect.map(d=>`<div class=row>${chain(d.path)} <small>${d.hops} hops</small></div>`).join('')),
+  E('div','card',`<h3>Probable — same branch / floor / district / club (${r.probable.length})</h3>`+r.probable.map(d=>`<div class=row>${chip(d.id)} ${d.reasons.map(x=>`<span class=tag>${esc(x)}</span>`).join('')}</div>`).join('')))},pre);
+pages.tree=(m,pre)=>ask(m,'Shortest-path tree',['Root person'],async([id],out)=>{const d=await api('TREE',id),box=E('div','vis');out.append(box);drawTree(box,d);
+ if(d.unreachable.length)out.append(E('p','info','Not reachable: '+d.unreachable.map(chip).join('')))},pre);
+pages.top=(m,pre)=>ask(m,'Top 10 probable sources',['Person'],async([id],out)=>{const r=await api('TOP',id);
+ out.append(E('div','card',r.sources.length?r.sources.map((s,i)=>`<div class=row><b>#${i+1}</b> ${chip(s.id)} <span class=pbar><i style="width:${s.prob}%"></i></span> <b>${s.prob}%</b> <small>cost ${s.cost} · ${s.hops} hop(s) · strength ${s.strength}</small><br>${chain(s.path)}</div>`).join(''):'No one is connected to this person yet.'))},pre);
+pages.path=m=>ask(m,'Strongest path between two people',['From','To'],async([a,b],out)=>{const r=await api('PATH',a,b);
+ out.append(E('div','card',r.found?`${chain(r.path,r.weights)}<p>${r.hops} hop(s) · total strength ${r.strength} · cost ${r.cost}</p>`:'No path — these two are not connected.'))});
+pages.filter=async m=>{m.append(E('h2','','Filter by parameter'));const bx=E('div','card bar-row'),k=E('select','','<option>branch<option>floor<option>state<option>district<option>club'),v=E('select'),b=E('button','btn','Show'),out=E('div');
+ const vals={branch:BRANCHES.map(x=>x[0]),floor:FLOORS,state:[...Object.keys(STATES),...Object.keys(UNION_TERRITORIES)],district:[...new Set(Object.values(DISTRICTS).flat())].sort(),club:[...new Set(people.flatMap(p=>p.clubs))]};
+ const fv=()=>v.innerHTML=vals[k.value].map(x=>`<option>${esc(x)}`).join('');fv();k.onchange=fv;
+ [['Parameter',k],['Value',v]].forEach(([l,e])=>bx.append(E('label','',l).appendChild(e).parentNode));bx.append(b);m.append(bx,out);
+ b.onclick=async()=>{out.innerHTML='';try{const r=await api('FILTER',k.value,v.value);if(!r.people.length){out.append(E('p','info','Nobody matches.'));return}
+  const box=E('div','vis');out.append(E('p','info',`${r.people.length} people match`),box,E('div','card',r.people.map(p=>chip(p.id)).join('')));drawGraph(box,r.people,r.edges,{})}catch(e){toast(e.message,1)}}};
+
+const NAV=[['graph','🕸️','Graph'],['vertices','👥','Vertices'],['edges','🔗','Edges'],['addVertex','➕','Add Vertex'],['addEdge','🤝','Add Edge'],['connections','🔍','Connections'],['tree','🌳','Shortest-Path Tree'],['top','🎯','Top 10 Sources'],['path','🛣️','Path Between Two'],['filter','🧩','Filter']];
+$('nav').innerHTML=NAV.map(([p,i,l])=>`<a data-p=${p}>${i} ${l}</a>`).join('');$('nav').onclick=e=>e.target.dataset.p&&go(e.target.dataset.p);
+async function go(n,arg){document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.p==n));const m=$('#main');m.innerHTML='';try{await load();await pages[n](m,arg)}catch(e){toast(e.message,1)}}
+go('graph');

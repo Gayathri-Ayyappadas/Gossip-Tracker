@@ -1,0 +1,27 @@
+name: Build Windows app
+on:
+  workflow_dispatch:          # "Run workflow" button
+  push:
+    tags: ["v*"]              # tagging v1.0 also publishes a Release
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Compile the C engine
+        shell: bash
+        run: gcc -O2 -static -o engine/gossip_tracker.exe engine/gossip_tracker.c
+      - name: Package GossipTracker.exe
+        shell: bash
+        run: |
+          pip install pyinstaller
+          pyinstaller --onefile --name GossipTracker --add-data "frontend;frontend" --add-data "engine/gossip_tracker.exe;engine" --add-data "engine/gossip_tracker.c;engine" server.py
+      - uses: actions/upload-artifact@v4
+        with: { name: GossipTracker-windows, path: dist/GossipTracker.exe }
+      - name: Attach to Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with: { files: dist/GossipTracker.exe }

@@ -1,0 +1,8 @@
+engine/gossip_tracker
+engine/gossip_tracker.exe
+__pycache__/
+*.tmp
+build/
+dist/
+*.spec
+data.txt
