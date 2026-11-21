@@ -15,6 +15,4 @@ Put the exe anywhere (Desktop, Documents); right-click -> Send to -> Desktop for
 ## Run from source (needs Python 3 and gcc)
 `python server.py`   (Windows alternative: `py server.py`)
 
-## Upload to GitHub
-github.com -> New repository -> **uploading an existing file** -> drag in everything in this folder, keeping the folders
-`engine`, `frontend` and the hidden `.github` folder (if drag-and-drop skips `.github`, use GitHub Desktop or `git add .`).
+
