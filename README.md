@@ -6,6 +6,10 @@ Your data is saved automatically after every change in `%APPDATA%\GossipTracker\
 ## Manual vs auto paths
 Path, Tree and Top 10 prefer routes made only of manual (confirmed) edges. A person with no manual route is reached through auto edges and marked *auto-path · unconfirmed* (dashed). If an auto edge gives a shorter route than the manual one, it is shown separately as the unconfirmed alternative.
 
+## Flags and path options
+Add/Edit person -> **Flag (optional)**: 🚩 Suspect or ✅ Safe. Suspects pull routes toward them (their edges are cheaper), Safe people are never a middle point on a route and rank low as sources.
+Path / Tree / Top 10 have: **Min edge strength**, **Ignore auto edges**, **Suspects only**. On the Path page, ✕ (avoid person) and ✂ (avoid connection) give the next-best route, **Suggest another path** removes the weakest connection of the path shown, **Reset removals** restores everything. Removals are temporary.
+
 ## Gangs
 Sidebar -> **Gangs** lists your gangs. **New gang**: name it, fill in a member, press **Add to gang**, repeat, then **Finish** connects every member to every other member (strength blank = 50). On a gang, **Add members** connects each new member to everyone already in it. Deleting a gang keeps its edges. Gangs are saved in the data file.
 
@@ -23,5 +27,4 @@ Put the exe anywhere (Desktop, Documents); right-click -> Send to -> Desktop for
 
 ## Run from source (needs Python 3 and gcc)
 `python server.py`   (Windows alternative: `py server.py`)
-
 

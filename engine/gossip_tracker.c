@@ -72,7 +72,11 @@ typedef struct
     char club[MAX_CLUBS][FIELD_LEN];
     int  nclubs;
     char extra[MAX_FIELDS][FIELD_LEN];  /* value of each extra field ("" = none) */
+    int  flag;                          /* 0 none, 1 suspect, 2 safe (optional)   */
 } Person;
+#define FLAG_NONE    0
+#define FLAG_SUSPECT 1
+#define FLAG_SAFE    2
 
 /* an extra field: people sharing its value get an auto edge of this weight (0 = no edge) */
 typedef struct { char name[FIELD_LEN]; int weight; } Field;
@@ -548,6 +552,92 @@ static void dijkstra_mode(int s, int* dist, int* parent, int only_manual)
 
 static void dijkstra(int s, int* dist, int* parent) { dijkstra_mode(s, dist, parent, 0); }
 
+/* ---- search options used by the web API (Path / Tree / Top 10) ----
+ *  only_manual : ignore auto edges            min_w : ignore edges weaker than this
+ *  susp_only   : only suspects (and keep1 / keep2) may be on a route
+ *  banv[]      : removed vertices             bane  : removed edges
+ *  A Suspect is cheaper to reach (strong pull); a Safe person is never a middle point. */
+#define MAX_BAN 64
+typedef struct
+{
+    int only_manual, min_w, susp_only, keep1, keep2;
+    char* banv;
+    int nbe, be[MAX_BAN][2];
+} Opts;
+
+static int opt_edge_ok(const Opts* o, int u, const Node* t)
+{
+    int v = t->nbr;
+    if (o->only_manual && !t->manual) return 0;
+    if (t->time < o->min_w) return 0;
+    if (o->banv && o->banv[v]) return 0;
+    if (o->susp_only && P[v].flag != FLAG_SUSPECT && v != o->keep1 && v != o->keep2) return 0;
+    for (int k = 0; k < o->nbe; k++)
+        if ((o->be[k][0] == u && o->be[k][1] == v) || (o->be[k][0] == v && o->be[k][1] == u)) return 0;
+    return 1;
+}
+
+static void dijkstra_opt(int s, int* dist, int* parent, const Opts* o)
+{
+    int* visited = (int*)calloc(n, sizeof(int));
+    for (int i = 0; i < n; i++) { dist[i] = INF; parent[i] = -1; }
+    dist[s] = 0;
+    for (int i = 0; i < n; i++)
+    {
+        int u = min_distance(dist, visited, n);
+        if (u == -1 || dist[u] == INF) break;
+        visited[u] = 1;
+        if (u != s && P[u].flag == FLAG_SAFE) continue;     /* Safe: reachable, but not a middle point */
+        for (Node* t = G[u]; t != NULL; t = t->next)
+        {
+            int v = t->nbr;
+            if (visited[v] || !opt_edge_ok(o, u, t)) continue;
+            int w = COST_BASE - t->time;
+            if (P[v].flag == FLAG_SUSPECT || P[u].flag == FLAG_SUSPECT) w = (w + 3) / 4; /* suspects pull routes through them */
+            if (dist[v] > dist[u] + w) { dist[v] = dist[u] + w; parent[v] = u; }
+        }
+    }
+    free(visited);
+}
+
+/* options string: "manual:0;minw:30;susp:1;banv:3,4;bane:1-2,5-6"  (all parts optional) */
+static void parse_opts(const char* str, Opts* o, int keep1, int keep2)
+{
+    memset(o, 0, sizeof(*o));
+    o->keep1 = keep1; o->keep2 = keep2;
+    o->banv = (char*)calloc(n + 1, 1);
+    char buf[LINE_LEN];
+    strncpy(buf, str, sizeof(buf) - 1); buf[sizeof(buf) - 1] = '\0';
+    for (char* part = strtok(buf, ";"); part; part = strtok(NULL, ";"))
+    {
+        if      (!strncmp(part, "manual:", 7)) o->only_manual = atoi(part + 7);
+        else if (!strncmp(part, "minw:", 5))   o->min_w = atoi(part + 5);
+        else if (!strncmp(part, "susp:", 5))   o->susp_only = atoi(part + 5);
+        else if (!strncmp(part, "banv:", 5))
+        {
+            for (const char* q = part + 5; *q; )
+            {
+                int id = atoi(q);
+                if (id >= 0 && id < n) o->banv[id] = 1;
+                q = strchr(q, ','); if (!q) break; q++;
+            }
+        }
+        else if (!strncmp(part, "bane:", 5))
+        {
+            for (const char* q = part + 5; *q && o->nbe < MAX_BAN; )
+            {
+                int u = atoi(q), v = -1;
+                const char* d = strchr(q, '-');
+                if (d) v = atoi(d + 1);
+                if (u >= 0 && v >= 0 && u < n && v < n) { o->be[o->nbe][0] = u; o->be[o->nbe][1] = v; o->nbe++; }
+                q = strchr(q, ','); if (!q) break; q++;
+            }
+        }
+    }
+    if (keep1 >= 0) o->banv[keep1] = 0;               /* the people you search for are never removed */
+    if (keep2 >= 0) o->banv[keep2] = 0;
+}
+
 /* Print_path (Q1): recursive */
 static void print_path(int* parent, int i)
 {
@@ -648,6 +738,8 @@ static void save_data(void)
     for (int u = 0; u < n; u++)
         for (Node* t = G[u]; t != NULL; t = t->next)
             if (u < t->nbr) fprintf(f, "E|%d|%d|%d|%d\n", u, t->nbr, t->time, t->manual);
+    for (int i = 0; i < n; i++)                   /* Z|person|flag */
+        if (P[i].flag) fprintf(f, "Z|%d|%d\n", i, P[i].flag);
     for (int g = 0; g < ngr; g++)                 /* G|name|weight|id,id,id */
     {
         fprintf(f, "G|%s|%d|", GR[g].name, GR[g].weight);
@@ -690,6 +782,11 @@ static void load_data(void)
             int u = atoi(tok[1]), v = atoi(tok[2]);
             if (u >= 0 && v >= 0 && u < n && v < n && u != v)
                 add_edge(u, v, atoi(tok[3]), atoi(tok[4]));
+        }
+        else if (tok[0][0] == 'Z' && nt >= 3)
+        {
+            int i = atoi(tok[1]), fl = atoi(tok[2]);
+            if (i >= 0 && i < n && (fl == FLAG_SUSPECT || fl == FLAG_SAFE)) P[i].flag = fl;
         }
         else if (tok[0][0] == 'G' && nt >= 3 && ngr < MAX_GANGS)
         {
@@ -1198,6 +1295,7 @@ static void jperson(int i, int with_degree)
     printf(",\"extra\":[");
     for (int k = 0; k < nf; k++) { if (k) putchar(','); jstr(P[i].extra[k]); }
     putchar(']');
+    printf(",\"flag\":%d", P[i].flag);
     if (with_degree) printf(",\"degree\":%d", degree(i));
     putchar('}');
 }
@@ -1321,6 +1419,9 @@ static void api_save_person(char** a)
     for (int k = 0; k < nf; k++)
         if (!merge || A(7 + k)[0]) copy_field(P[id].extra[k], A(7 + k), FIELD_LEN);
 
+    if (!merge || A(7 + nf)[0])                   /* optional flag: 1 suspect, 2 safe, "" none */
+        P[id].flag = (A(7 + nf)[0] == '1') ? FLAG_SUSPECT : (A(7 + nf)[0] == '2') ? FLAG_SAFE : FLAG_NONE;
+
     int made = auto_link_person(id);
     save_data();
     printf("{\"ok\":true,\"id\":%d,\"created\":%d,\"auto\":%d}\n", id, created, made);
@@ -1418,10 +1519,11 @@ static void api_delete_edge(char** a)
  * Every route search therefore runs twice: manual edges only (preferred), and all edges.
  * A person is reached through auto edges only when no manual route exists. */
 
-/* one route as JSON: path, strength of each edge, manual flag of each edge, cost, hops, strength */
+/* one route as JSON: path, strength of each edge, manual flag of each edge, search cost, hops,
+ * strength = sum of the real edge strengths (the search cost can be discounted by Suspect flags) */
 static void jroute(const int* parent, const int* dist, int t, int* path)
 {
-    int hops = path_hops((int*)parent, t), len = path_array((int*)parent, t, path);
+    int hops = path_hops((int*)parent, t), len = path_array((int*)parent, t, path), sum = 0;
     printf("{\"path\":");
     jarray(path, len);
     printf(",\"weights\":[");
@@ -1429,6 +1531,7 @@ static void jroute(const int* parent, const int* dist, int t, int* path)
     {
         Node* e = find_edge(G[path[k]], path[k + 1]);
         printf("%s%d", k ? "," : "", e ? e->time : 0);
+        sum += e ? e->time : 0;
     }
     printf("],\"manual\":[");
     for (int k = 0; k + 1 < len; k++)
@@ -1436,10 +1539,21 @@ static void jroute(const int* parent, const int* dist, int t, int* path)
         Node* e = find_edge(G[path[k]], path[k + 1]);
         printf("%s%d", k ? "," : "", e ? e->manual : 0);
     }
-    printf("],\"cost\":%d,\"hops\":%d,\"strength\":%d}", dist[t], hops, hops * COST_BASE - dist[t]);
+    printf("],\"cost\":%d,\"hops\":%d,\"strength\":%d}", dist[t], hops, sum);
 }
 
-/* TREE|id : Dijkstra from the person (manual edges first), parent[] gives the shortest-path tree.
+/* two searches: manual edges only (confirmed) and all edges (auto allowed).
+ * with "ignore auto edges" switched on, both are the manual-only search. */
+static void run_both(int s, int* dm, int* pm, int* df, int* pf, Opts* o)
+{
+    int om = o->only_manual;
+    o->only_manual = 1;  dijkstra_opt(s, dm, pm, o);
+    o->only_manual = om;
+    if (om) { memcpy(df, dm, n * sizeof(int)); memcpy(pf, pm, n * sizeof(int)); }
+    else dijkstra_opt(s, df, pf, o);
+}
+
+/* TREE|id|opts : Dijkstra from the person (manual edges first), parent[] gives the shortest-path tree.
  * "confirmed":0 = this person is only reachable through auto edges */
 static void api_tree(char** a)
 {
@@ -1449,8 +1563,9 @@ static void api_tree(char** a)
     int* pm = (int*)malloc(n * sizeof(int));
     int* df = (int*)malloc(n * sizeof(int));
     int* pf = (int*)malloc(n * sizeof(int));
-    dijkstra_mode(s, dm, pm, 1);
-    dijkstra_mode(s, df, pf, 0);
+    Opts o;
+    parse_opts(A(1), &o, s, -1);
+    run_both(s, dm, pm, df, pf, &o);
 
     printf("{\"ok\":true,\"root\":%d,\"nodes\":[", s);
     int first = 1;
@@ -1468,9 +1583,10 @@ static void api_tree(char** a)
     printf("],\"unreachable\":[");
     first = 1;
     for (int i = 0; i < n; i++)
-        if (df[i] == INF) { if (!first) putchar(','); first = 0; printf("%d", i); }
+        if (df[i] == INF && !o.banv[i] && !(o.susp_only && P[i].flag != FLAG_SUSPECT))
+        { if (!first) putchar(','); first = 0; printf("%d", i); }
     printf("]}\n");
-    free(dm); free(pm); free(df); free(pf);
+    free(dm); free(pm); free(df); free(pf); free(o.banv);
 }
 
 /* CONNECTIONS|id : direct, indirect (BFS paths) and probable connections */
@@ -1521,10 +1637,10 @@ static void api_connections(char** a)
     free(dist); free(parent); free(path);
 }
 
-/* TOP|id : up to TOP_K most probable sources (Dijkstra, cost = 200 - strength).
+/* TOP|id|opts : up to TOP_K most probable sources (Dijkstra, cost = 200 - strength).
  * Manual routes are preferred; a person with no manual route is listed through auto edges
  * ("confirmed":0).  "alt" = a shorter route that uses auto edges, shown separately.
- * prob = share of 1/cost among the listed sources (adds up to 100 %)        */
+ * Safe people are ranked low (cost x3).  prob = share of 1/rank among the listed sources. */
 static void api_top(char** a)
 {
     int s = arg_id(A(0));
@@ -1538,9 +1654,14 @@ static void api_top(char** a)
     int* path = (int*)malloc(n * sizeof(int));
     int pick[TOP_K], cnt = 0;
     double inv = 0;
-    dijkstra_mode(s, dm, pm, 1);
-    dijkstra_mode(s, df, pf, 0);
-    for (int i = 0; i < n; i++) cost[i] = dm[i] < INF ? dm[i] : df[i];
+    Opts o;
+    parse_opts(A(1), &o, s, -1);
+    run_both(s, dm, pm, df, pf, &o);
+    for (int i = 0; i < n; i++)
+    {
+        int c = dm[i] < INF ? dm[i] : df[i];
+        cost[i] = (c < INF && P[i].flag == FLAG_SAFE) ? c * 3 : c;
+    }
 
     while (cnt < TOP_K)
     {
@@ -1551,7 +1672,7 @@ static void api_top(char** a)
         if (best == -1) break;
         picked[best] = 1;
         pick[cnt++] = best;
-        inv += 1.0 / cost[best];
+        inv += 1.0 / (cost[best] > 0 ? cost[best] : 1);
     }
 
     printf("{\"ok\":true,\"id\":%d,\"sources\":[", s);
@@ -1559,18 +1680,20 @@ static void api_top(char** a)
     {
         int i = pick[k], conf = dm[i] < INF;
         const int* par = conf ? pm : pf;
+        const int* dd = conf ? dm : df;
         if (k) putchar(',');
-        printf("{\"id\":%d,\"prob\":%.1f,\"confirmed\":%d,\"route\":", i, 100.0 * (1.0 / cost[i]) / inv, conf);
-        jroute(par, cost, i, path);
+        printf("{\"id\":%d,\"prob\":%.1f,\"confirmed\":%d,\"route\":", i,
+               100.0 * (1.0 / (cost[i] > 0 ? cost[i] : 1)) / inv, conf);
+        jroute(par, dd, i, path);
         printf(",\"alt\":");
         if (conf && df[i] < dm[i]) jroute(pf, df, i, path); else printf("null");
         putchar('}');
     }
     printf("]}\n");
-    free(dm); free(pm); free(df); free(pf); free(cost); free(picked); free(path);
+    free(dm); free(pm); free(df); free(pf); free(cost); free(picked); free(path); free(o.banv);
 }
 
-/* PATH|idA|idB : strongest path between two people.
+/* PATH|idA|idB|opts : strongest path between two people.
  * "manual" = best route over manual edges only (confirmed).
  * "auto"   = route that uses auto edges: shown when it is shorter, or when no manual route exists */
 static void api_path(char** a)
@@ -1583,8 +1706,9 @@ static void api_path(char** a)
     int* df = (int*)malloc(n * sizeof(int));
     int* pf = (int*)malloc(n * sizeof(int));
     int* path = (int*)malloc(n * sizeof(int));
-    dijkstra_mode(s, dm, pm, 1);
-    dijkstra_mode(s, df, pf, 0);
+    Opts o;
+    parse_opts(A(2), &o, s, t);
+    run_both(s, dm, pm, df, pf, &o);
 
     if (df[t] == INF) printf("{\"ok\":true,\"found\":false}\n");
     else
@@ -1592,10 +1716,10 @@ static void api_path(char** a)
         printf("{\"ok\":true,\"found\":true,\"manual\":");
         if (dm[t] < INF) jroute(pm, dm, t, path); else printf("null");
         printf(",\"auto\":");
-        if (dm[t] == INF || df[t] < dm[t]) jroute(pf, df, t, path); else printf("null");
+        if (!o.only_manual && (dm[t] == INF || df[t] < dm[t])) jroute(pf, df, t, path); else printf("null");
         printf("}\n");
     }
-    free(dm); free(pm); free(df); free(pf); free(path);
+    free(dm); free(pm); free(df); free(pf); free(path); free(o.banv);
 }
 
 /* FILTER|key|value : everybody in that category + the edges among them */
