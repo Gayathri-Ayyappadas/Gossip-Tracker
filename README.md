@@ -6,7 +6,7 @@
 Every student is a **vertex**, every friendship is a **weighted edge**, and the whole college is a **graph**.
 Tell the app who is friends with whom (or let it guess from branch, floor, hostel, clubs…), flag a few suspects, and it will answer questions like:
 
-- *How did this gossip most probably reach me?* (Top 10 probable sources)
+- *How did this gossip most probably reach a person* (Top 10 probable sources)
 - *What is the strongest path between two people?* (Dijkstra)
 - *Who is most likely behind it all?* (Primary suspects)
 - *Who is connected to whom, directly and indirectly?* (BFS traversal)
@@ -328,22 +328,6 @@ The browser sends one line per command; the engine answers with one line of JSON
 `opts` is a single text such as `manual:1;minw:30;susp:1;banv:3,4;bane:1-2,5-6` (ignore auto edges; minimum strength; suspects only; removed people; removed edges).
 
 ---
-
-## 🌐 Publishing to GitHub and building the Windows app
-
-**First upload**
-
-1. github.com → **New repository**.
-2. Upload everything in this folder and keep the folders `engine`, `frontend` and the hidden `.github`.
-   If drag-and-drop skips `.github`, use GitHub Desktop or the commands below.
-
-**Pushing changes from your computer**
-
-```bash
-git add .
-git commit -m "Describe your change"
-git push
-```
 
 **Building the exe**
 
